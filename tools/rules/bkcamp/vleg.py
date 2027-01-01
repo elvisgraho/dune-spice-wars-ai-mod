@@ -981,18 +981,19 @@ def ff_bar_k(fb, b, cx, helpers, st, fac, ld, tgt, dst, *, base_k=1.5, solo_k=1.
     fb.op('Call4', dst=dst, fun=helpers[key], arg0=st, arg1=fac, arg2=ld, arg3=tgt)
 
 
-FF_REFILL, FF_FRESH, FF_WALKING, FF_CLOSE = range(4)
+FF_REFILL, FF_WOUNDED, FF_READY = range(3)
 
 
-def _build_capture_readiness(cx):
-    """Price a new departure unless this army is already occupying or walking in a live assault."""
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity'), cx.t('f64')], cx.t('i32'))
+def _build_capture_readiness(cx, helpers, new_ids):
+    """Apply the same departure, survival and remaining walk checks to every capture estimate and claim."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity'), cx.t('f64'), cx.t('ent.Entity')], cx.t('i32'))
     b = B(fb)
-    fac, army, village, now = range(4)
+    fac, army, village, now, backing = range(5)
     state = b.var_i32(FF_REFILL)
+    walking = b.var_bool(False)
     guard = fb.try_()
-    fb.op('JNull', reg=village, offset='fresh')
-    fb.op('JEq', a=b.field(army, 'occupiedStructure'), b=village, offset='close')
+    fb.op('JNull', reg=village, offset='end')
+    fb.op('JEq', a=b.field(army, 'occupiedStructure'), b=village, offset='ready')
     # Gathering also stamps CAPTURE_TARGET. Require actual departure or contact with this village.
     owned_member(fb, b, cx, army, village, 'member')
     fb.op('JAlways', offset='departure')
@@ -1002,46 +1003,56 @@ def _build_capture_readiness(cx):
     _nodrain_zone(fb, b, cx, fac, zone, 'offland')
     fb.op('JAlways', offset='departure')
     fb.label('offland')
+    # A partner holds the siege. Only a member already assigned to that village is an escort.
+    fb.op('JEq', a=village, b=backing, offset='march')
     siege_ours(fb, b, cx, fac, village, 'march')
     age = bks.foot_go_age(fb, b, cx, fac, village, now, 'departure')
     fb.op('JSGt', a=age, b=b.const('f64', BC_FF_GO_T), offset='departure')
     fb.label('march')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, LIFE_CRIT), offset='end')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, LIFE_CRIT), offset='wounded')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', army), offset='viable')
     share = _supply_share(fb, b, cx, army, 'viable')
     fb.op('JSGte', a=share, b=_ratio(fb, b, DR_HOLD_SUP), offset='viable')
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', army), offset='end')
     sdrop_active(fb, b, cx, fac, army, 'viable', 'end')
     fb.label('viable')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', army, village), b=b.const('f64', BC_DR_AT), offset='close')
-    fb.op('Mov', dst=state, src=b.const('i32', FF_WALKING))
-    fb.op('JAlways', offset='end')
-    fb.label('close')
-    fb.op('Mov', dst=state, src=b.const('i32', FF_CLOSE))
-    fb.op('JAlways', offset='end')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', army, village), b=b.const('f64', BC_DR_AT), offset='ready')
+    fb.op('Bool', dst=walking, value=True)
+    fb.op('JAlways', offset='leg')
     fb.label('departure')
     vz = b.call('ent.Entity.get_zone', village)
     fb.op('JNull', reg=vz, offset='check')
     _nodrain_zone(fb, b, cx, fac, vz, 'check')
-    fb.op('JAlways', offset='fresh')
+    fb.op('JAlways', offset='leg')
     fb.label('check')
-    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', army), offset='fresh')
-    supply = _supply_share(fb, b, cx, army, 'fresh')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', army), offset='leg')
+    supply = _supply_share(fb, b, cx, army, 'leg')
     fb.op('JSLt', a=supply, b=_ratio(fb, b, FF_GO_SUP_MIN), offset='end')
-    fb.label('fresh')
-    fb.op('Mov', dst=state, src=b.const('i32', FF_FRESH))
+    fb.label('leg')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, BC_DEP_LIFE), offset='wounded')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', army), b=b.const('f64', 0), offset='ready')
+    _village_leg(fb, b, cx, helpers, fac, army, village, b.call('ent.Army.get_supply', army), 'end',
+                 walker=walking, army=army, new_ids=new_ids)
+    fb.label('ready')
+    fb.op('Mov', dst=state, src=b.const('i32', FF_READY))
+    fb.op('JAlways', offset='end')
+    fb.label('wounded')
+    fb.op('Mov', dst=state, src=b.const('i32', FF_WOUNDED))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=state)
     return fb.build()
 
 
-def capture_readiness(c, army, village):
-    """One assessment for candidate power, gathered power and actual claims."""
-    fid = c.cx.emit_once('capture_readiness', _build_capture_readiness, c.new_ids)
+def require_capture_readiness(c, army, village, refill, *, wounded=None, backing=None):
+    """Reject the same troops before counting power, opening the launch or reserving a place."""
+    fid = c.cx.emit_once('capture_readiness', lambda cx: _build_capture_readiness(cx, c.helpers, c.new_ids), c.new_ids)
     state = c.fb.reg(c.cx.t('i32'))
-    c.fb.op('Call4', dst=state, fun=fid, arg0=c.fac, arg1=army, arg2=village, arg3=c.t)
-    return state
+    escort = c.b.var_null('ent.Entity') if backing is None else backing
+    c.fb.op('CallN', dst=state, fun=fid, args=[c.fac, army, village, c.t, escort])
+    if wounded is not None:
+        c.fb.op('JEq', a=state, b=c.b.const('i32', FF_WOUNDED), offset=wounded)
+    c.fb.op('JNotEq', a=state, b=c.b.const('i32', FF_READY), offset=refill)
 
 
 FF_ADVANCE, FF_REGROUP, FF_FORCED = range(3)
@@ -1049,7 +1060,7 @@ FF_ADVANCE, FF_REGROUP, FF_FORCED = range(3)
 
 def _emit_ff_trickle_hold(cx, helpers):
     """Assess one launched pack after claims. A forced retreat overrides even a distant gathering point."""
-    from rules.bkcamp.vstrike import vs_credit
+    from rules.bkcamp.vstrike import require_inbound_walk, vs_credit
 
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('f64'), cx.t('bool'),
                  cx.t('hl.types.ArrayObj'), cx.t('ent.Entity')], cx.t('i32'))
@@ -1067,16 +1078,15 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('JSLte', a=th, b=b.const('f64', 0), offset='end')
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='end')
-    t = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    t = b.field(st, 'time')
     arm = b.field(st, 'armies')
     fb.op('JNull', reg=arm, offset='end')
     fled_m = _global_map(fb, b, cx, 'fled')
     members = _global_map(fb, b, cx, bks.CLAIMED)
     support = b.var_f64(0)
-    pw_at, pw_rdy, ap, d2, dtmp = (fb.reg(cx.t('f64')) for _ in range(5))
-    fb.op('Mov', dst=pw_at, src=b.const('f64', 0))
-    fb.op('Mov', dst=pw_rdy, src=b.const('f64', 0))
+    enroute = b.var_f64(0)
+    pw_at, pw_rdy = b.var_f64(0), b.var_f64(0)
+    ap, d2, dtmp = (fb.reg(cx.t('f64')) for _ in range(3))
     k = fb.reg(cx.t('i32'))
     a = _army_loop(fb, b, arm, b.field(arm, 'length'), k, 'th_al', 'th_ad')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='th_al')
@@ -1101,10 +1111,7 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.label('th_mine')
     require_capture_member(fb, b, cx, members, held, a, ffv, t, 'th_al')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='th_al')
-    fv = b.call('haxe.ds.ObjectMap.get', fled_m, fb.dyn(a))
-    fb.op('JNull', reg=fv, offset='th_nf')
-    fb.op('SafeCast', dst=dtmp, src=fv)
-    fb.op('Sub', dst=dtmp, a=t, b=dtmp)
+    _age(fb, b, cx, fled_m, a, t, 'th_nf', dst=dtmp)
     fb.op('JSLt', a=dtmp, b=b.const('f64', RLOCK_FLEE_T), offset='th_al')
     fb.label('th_nf')
     fb.op('Mov', dst=dtmp, src=b.call('ent.Entity.getDistTo', a, ffv))
@@ -1118,16 +1125,20 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='th_al')
     fb.op('JSLte', a=dtmp, b=b.const('f64', BC_DR_AT), offset='th_add')
     _dist2(fb, b, a, gpx, gpy, d2, dtmp)
-    fb.op('JSGt', a=d2, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='th_al')
+    fb.op('JSLte', a=d2, b=b.const('f64', BC_AT_RING ** 2), offset='th_add')
+    # A distant home rally can leave a gap between the two circles (Od-ron, 20270101-012216).
+    require_inbound_walk(fb, b, cx, a, ffv, 'th_al')
+    fb.op('Call1', dst=ap, fun=helpers['pw'], arg0=a)
+    fb.op('Add', dst=enroute, a=enroute, b=ap)
+    fb.op('JAlways', offset='th_al')
     fb.label('th_add')
     fb.op('Call1', dst=ap, fun=helpers['pw'], arg0=a)
     fb.op('Add', dst=pw_rdy, a=pw_rdy, b=ap)
     fb.op('JAlways', offset='th_al')
     fb.label('th_ad')
+    fb.op('Add', dst=pw_rdy, a=pw_rdy, b=enroute)
     # Scan live warzones within LOCAL of `ffv` for active forced (`rlatch`) or vanilla (`rvlatch`) retreat latches.
-    has_rl, has_rv = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=has_rl, value=False)
-    fb.op('Bool', dst=has_rv, value=False)
+    has_rl, has_rv = b.var_bool(False), b.var_bool(False)
     wzs = b.field(st, 'warzones')
     fb.op('JNull', reg=wzs, offset='th_wd')
     wzp = b.field(wzs, 'warzones')
@@ -1200,7 +1211,7 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('JNotEq', a=res, b=b.const('i32', FF_ADVANCE), offset='th_outcome')
     fb.op('Bool', dst=advancing, value=True)
     fb.label('th_outcome')
-    emit_pack_decision(fb, b, cx, helpers, fac, objective, ffv, advancing, why, pw_at, pw_rdy,
+    emit_pack_decision(fb, b, cx, helpers, fac, objective, ffv, advancing, why, pw_at, pw_rdy, enroute,
                        support, reported, th, tested, need)
     fb.label('end')
     fb.end_try(guard)

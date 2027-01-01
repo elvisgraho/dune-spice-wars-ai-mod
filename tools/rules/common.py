@@ -518,6 +518,17 @@ def _annex_authority(fb, b, ctrl):
     return b.call('logic.ai.AIController.getResource', ctrl, fb.string('Authority'), fb.dyn(b.const('i32', 3)))
 
 
+def _skip_raider_occupation(fb, b, fac, village, skip):
+    """A visible occupation can belong to a raid with no faction. Leave it to hurt the owner."""
+    clear = _uid('raid_occ')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', village, fac), offset=clear)
+    siege = b.field(village, 'siege')
+    fb.op('JNull', reg=siege, offset=clear)
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isOccupied', siege), offset=clear)
+    fb.op('JNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', siege), offset=skip)
+    fb.label(clear)
+
+
 def _occupation_matches(fb, b, fac, siege, action, no):
     """Return the running occupation only when both the payer and the action match, else jump to `no`."""
     fb.op('JNull', reg=siege, offset=no)

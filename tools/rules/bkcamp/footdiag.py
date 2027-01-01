@@ -15,7 +15,7 @@ def _sample_village(fb, b, cx, fac, village, flag, name, done):
     fb.label(log)
 
 
-def emit_pack_decision(fb, b, cx, helpers, fac, objective, village, advance, why, local, ready,
+def emit_pack_decision(fb, b, cx, helpers, fac, objective, village, advance, why, local, ready, enroute,
                        seen, posted, threat, tested, need):
     """Log the actual comparison, including the support sources before deduplication."""
     done = _uid('pack_logged')
@@ -23,7 +23,7 @@ def emit_pack_decision(fb, b, cx, helpers, fac, objective, village, advance, why
     _log_ev(fb, b, cx, helpers, 'bcamp', [
         ('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pack'),
         ('tf', bks.tgt_kind(fb, b, cx, objective)), ('tgt', village), ('advance', advance), ('why', why),
-        ('local', local), ('ready', ready), ('seen', seen), ('posted', posted),
+        ('local', local), ('ready', ready), ('enroute', enroute), ('seen', seen), ('posted', posted),
         ('H', threat), ('tested', tested), ('need', need)])
     fb.label(done)
 

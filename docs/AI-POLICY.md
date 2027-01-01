@@ -875,9 +875,17 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   - **Village departures (`bkcamp/vleg.py`).** Only controllable ground troops other than
     harvesters and Assassins set the supply range. A fresh assault on hostile ground needs
     55% supply and a viable walk, including inside the 300-unit direct siege radius where
-    dispatch skips shuttles. An occupier can stay. An assigned army off safe ground gets
-    the marching allowance only during a live siege or a fresh departure for that village
-    and owner. Only non-mechanical troops can use an active Supply Drop below the reserve.
+    dispatch skips shuttles. Candidate strength, launch strength and rally assignments use
+    the same health and supply check. Troops needing a refill stay available for Resupply
+    while the group gathers. An occupier can stay. An assigned army off safe ground gets
+    the marching allowance during a live siege, including a partner's siege it is escorting,
+    or a fresh departure for that village and owner. Only non-mechanical troops can use
+    an active Supply Drop below the reserve.
+  - **Raider occupations.** At Tabpo in `20270101-012216`, Harkonnen contested a renegade
+    Pillage on Corrino's land and stalled the raid. A visible occupied
+    village with no occupier faction is unavailable to captures, coalition strikes,
+    offensive pressure and raids. Reconsider it when the occupation ends and the village
+    is attackable. This decision leaves defense of our own villages unchanged.
   - **Interrupted occupations (`bkcamp/capmode.py`).** After an accepted enemy Annex or
     Liberate, losing both occupation and siege while ownership stays unchanged clears the
     matching departure and claim. A fresh claim produces `footlost`. In that selection
@@ -933,7 +941,10 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   Each pass invalidates prior strength reports. Finish assigning troops before deciding
   whether the group can advance. Count only troops claimed for this village on this pass.
   Exclude units withdrawing, guarding another occupation or still fighting outside the
-  arrival ring. A visible third party fighting the village owner inside the ring contributes
+  arrival ring. On long approaches, a member outside both the gathering area and direct
+  siege range counts toward our own ready strength only if its current Move ends within
+  direct siege range and its estimated walk to the arrival ring is at most 45 seconds.
+  A visible third party fighting the village owner inside the ring contributes
   local support. For a joint strike, use the larger of that support and the partners'
   validated strength reports so the same troops cannot count twice. Units ordered to
   regroup or refused an advance by the engine contribute no arrival credit.

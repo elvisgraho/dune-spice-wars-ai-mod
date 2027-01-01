@@ -143,6 +143,9 @@ another village.
   | `empty`, `sq`, `air`, `sync`, `fc`, `board` | Empty pick, militia check, no ground unit, waiting for allies, failed forecast, or higher priority task. |
   | `start`, `rejected` | The engine accepted or rejected the raid order for `tgt`. |
 
+`bcamp act=footraid` records a faction releasing its capture target after seeing a
+factionless occupation there. A press dropped for the same reason logs `strat act=drop why=raiders`.
+
 The two `bcamp` rows below are snapshots. Join them by faction `f`, village `tgt.id`,
 plan `vd` and game time `g`. Each faction logs at most one sample per village per
 30 game seconds for each value of `advance` or `go`. Count these as samples, not orders.
@@ -150,6 +153,9 @@ plan `vd` and game time `g`. Each faction logs at most one sample per village pe
 - **`act=pack`** explains the group decision for reinforcements facing a positive
   enemy threat `H`. Individual units can still have exceptions. `local` is our power
   in the arrival ring and `ready` includes that power plus eligible reinforcements.
+  `enroute` is the part of `ready` moving into siege range from beyond both the gathering
+  area and direct siege radius. The estimate uses the unit's speed and straight-line
+  distance to the arrival ring. Older logs omit this field.
   `seen` is visible outside support fighting the village owner. `posted` is validated
   coalition support, or `-1` when the AI skipped that lookup. `tested` and `need` are
   the two sides of the actual comparison, rounded down for logging. For the `ready`

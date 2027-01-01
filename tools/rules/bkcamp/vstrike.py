@@ -285,11 +285,13 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('JNull', reg=cur, offset=u + 'pk')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', cur), b=ldn, offset=u + 'pk')  # lost (or Liberated): the next one
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', cur, fac), offset=u + 'pk')
-    occ_uncontested_mine(fb, b, cx, helpers, fac, b.cast(cur, 'ent.Structure'), u + 'sk')  # >=3 healthy guards + low threat: roll onto next village
+    current = b.cast(cur, 'ent.Structure')
+    _skip_raider_occupation(fb, b, fac, current, u + 'sk')
+    occ_uncontested_mine(fb, b, cx, helpers, fac, current, u + 'sk')  # >=3 healthy guards + low threat: roll onto next village
     # a live siege of V by us or by a living partner (at war with the leader, not with us) keeps V and restarts its clock: a structure has one
     # besieging faction (REVERSING "Siege of a main base"), so the strike's siege is somebody's, whoever's order or pack it is, and the others back
     # it (muster fs loop, `vs_back`); a stale clock must not swap V under the one siege that runs
-    vsg = b.field(b.cast(cur, 'ent.Structure'), 'siege')
+    vsg = b.field(current, 'siege')
     fb.op('JNull', reg=vsg, offset=u + 'ns')
     bf = b.field(vsg, 'besiegingFaction')
     fb.op('JNull', reg=bf, offset=u + 'ns')
@@ -380,6 +382,7 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('JNull', reg=vz, offset=u + 'vl')
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', vz), offset=u + 'vl')
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ce, fac), offset=u + 'vl')
+    _skip_raider_occupation(fb, b, fac, s, u + 'vl')
     occ_uncontested_mine(fb, b, cx, helpers, fac, s, u + 'vl')  # already securely guarded by >=3 units: roll surplus onto next village
     fb.op('Call2', dst=dmin, fun=helpers['ndland'], arg0=fac, arg1=ce)
     fb.op('Mov', dst=dmax, src=dmin)
@@ -860,6 +863,19 @@ def _walk_s(fb, b, cx, a, ve, w):
     fb.op('Mov', dst=w, src=f0)
     fb.label(u + 'c')
     fb.op('SDiv', dst=w, a=w, b=q)
+
+
+def require_inbound_walk(fb, b, cx, army, village, skip):
+    """Beyond direct siege range, require a live Move into range and the same ETA as a partner's march."""
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', army), offset=skip)
+    fb.op('JFalse', cond=b.call('ent.Entity.isInAction', army, fb.string('Move')), offset=skip)
+    end = b.call('ent.MobileEntity.getCurrentPathEnd', army)
+    fb.op('JNull', reg=end, offset=skip)
+    d2, walk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _dist2(fb, b, village, b.field(end, 'x'), b.field(end, 'y'), d2, walk)
+    fb.op('JSGt', a=d2, b=b.const('f64', BC_DR_AT ** 2), offset=skip)
+    _walk_s(fb, b, cx, army, village, walk)
+    fb.op('JSGt', a=walk, b=b.const('f64', VS_ARR_T), offset=skip)
 
 
 def vs_walk(fb, b, cx, fac, t, vsm, a, ve, be):

@@ -15,7 +15,7 @@ from rules.warready import WR_CODE_UNITS, emit_war_ready_eta
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
 from rules.bkcamp.cfhold import _emit_cfhold
-from rules.bkcamp.capmode import _emit_capmode
+from rules.bkcamp.capmode import _emit_capmode, release_raided_foothold
 from rules.bkcamp.vstrike import _emit_vstrike
 from rules.bkcamp.phase import _emit_phase
 from rules.bkcamp.member import _emit_member, _make_member_helpers
@@ -588,6 +588,7 @@ def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
     fb.op('Mov', dst=t, src=b.field(st, 'time'))
     _tick(fb, b, cx, t, BC_T, 'end')
     fb.op('Mov', dst=tfac, src=fac)  # a real pass: traced
+    release_raided_foothold(fb, b, cx, helpers, fac)
     lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=lv, offset='end')
     li = fb.reg(cx.t('i32'))

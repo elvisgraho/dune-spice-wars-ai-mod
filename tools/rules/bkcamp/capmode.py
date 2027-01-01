@@ -72,7 +72,10 @@ def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
     fb.op('JNull', reg=held, offset=u + 'claim')
     fb.op('JNotEq', a=b.cast(held, 'ent.Entity'), b=tgt, offset=u + 'claim')
     b.call('haxe.ds.ObjectMap.remove', active, dfac)
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL), dfac)
+    # A stepping stone can be lost while the campaign still has a different, viable objective.
+    reference = _global_map(fb, b, cx, bks.CAP_VIL)
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', reference, dfac), b=dtgt, offset=u + 'claim')
+    b.call('haxe.ds.ObjectMap.remove', reference, dfac)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL_T), dfac)
     fb.label(u + 'claim')
     claims = ffbv if ffbv is not None else _global_map(fb, b, cx, bks.FOOT_CLAIM)
@@ -82,6 +85,20 @@ def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
     b.call('haxe.ds.ObjectMap.remove', claims, dtgt)
     b.call('haxe.ds.ObjectMap.remove', ffbt if ffbt is not None else _global_map(fb, b, cx, bks.FOOT_CLAIM_T), dtgt)
     fb.label(u + 'd')
+
+
+def release_raided_foothold(fb, b, cx, helpers, fac):
+    """Reopen selection before a cached capture or departure can commit more armies to contesting a raid."""
+    village = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_ANNEX), fac, 'raid_clear', typ='ent.Structure')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', village), offset='raid_clear')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', village), b=fac, offset='raid_clear')
+    _skip_raider_occupation(fb, b, fac, village, 'raid_release')
+    fb.op('JAlways', offset='raid_clear')
+    fb.label('raid_release')
+    _clear_foothold(fb, b, cx, fac, village)
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)),
+                                          ('act', 'footraid'), ('tf', bks.tgt_kind(fb, b, cx, village)), ('tgt', village)])
+    fb.label('raid_clear')
 
 
 def mark_enemy_occupation(fb, b, cx, fac, village):
@@ -441,8 +458,9 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     fb.op('JEq', a=cow, b=fac, offset=u + 'inv')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, cow), offset=u + 'inv')
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', cur, fac), offset=u + 'inv')
-    fb.op('JTrue', cond=run, offset=u + 'use')  # a capture of ours runs: its armies are in the siege, the reading would call V weak
     cst = b.as_a(cur, 'ent.Structure', u + 'inv')
+    _skip_raider_occupation(fb, b, fac, cst, u + 'inv')
+    fb.op('JTrue', cond=run, offset=u + 'use')  # a capture of ours runs: its armies are in the siege, the reading would call V weak
     _cap_power(fb, b, cx, helpers, fac, cst, cur, u + 'inv')  # under the gate's bar now: V is no target, the pick below judges the rest
     cage = _age(fb, b, cx, ctm, fac, t, u + 'pk')
     fb.op('JSLt', a=cage, b=b.const('f64', CAP_STALE_T), offset=u + 'price')
@@ -507,6 +525,7 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     fb.label(u + 'dist')
     fb.op('JSGte', a=key, b=bkey, offset=u + 'vl')
     fb.label(u + 'power')
+    _skip_raider_occupation(fb, b, fac, s, u + 'vl')
     _cap_power(fb, b, cx, helpers, fac, s, ce, u + 'vl')  # only a candidate that would be the pick is judged
     fb.op('Mov', dst=fallback, src=indirect)
     fb.op('Mov', dst=bkey, src=key)

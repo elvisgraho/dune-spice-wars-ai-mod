@@ -8,7 +8,7 @@ from rules.common import (
     RAID_ANNEX_FRESH, RAID_ANNEX_MAX, RAID_GAP, RAID_GAUGE, RAID_GAUGE_T, RAID_GROW_N, RAID_GROW_ZONES,
     RAID_KEEP, RAID_LIFE, RAID_R, RAID_RETRY, RECOVER_POST, RES_AUTHORITY, SPICE_ANY, SQ_MIN,
     T_STRUCT, _army_loop, _box_true, _fac_map, _fc_sides, _fc_theirs, _global_map, _log_ev, _my_armies,
-    _nbump, _new_array, _ratio, _state, _throttle, _uid,
+    _nbump, _new_array, _ratio, _skip_raider_occupation, _state, _throttle, _uid,
 )
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
 from rules.earlybully import emit_bully_raid_fc, emit_bully_raid_gate, emit_bully_raid_rank, emit_bully_raid_skip
@@ -447,6 +447,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     sg = b.field(v, 'siege')
     fb.op('JNull', reg=sg, offset='v')
     fb.op('JNotNull', reg=b.field(sg, 'besiegingFaction'), offset='v')
+    _skip_raider_occupation(fb, b, fac, v, 'v')
     # not one our raid left less than RAID_RETRY s ago (aborted, or cancelled at once by vanilla)
     rl = b.call('haxe.ds.ObjectMap.get', retrymap, fb.dyn(ve))
     fb.op('JNull', reg=rl, offset='notrecent')

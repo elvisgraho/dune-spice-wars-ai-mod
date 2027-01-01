@@ -19,8 +19,7 @@ from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.focus import focus_assigned
 from rules.bkcamp.vleg import (BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, emit_chain_eta_guard,
                                emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_bar_k,
-                               FF_CLOSE, FF_REFILL, FF_WALKING, capture_readiness, denial_detour_days, dispatch_capture,
-                               foothold_supply, skip_late_detour)
+                               denial_detour_days, dispatch_capture, foothold_supply, require_capture_readiness, skip_late_detour)
 from rules.bkcamp.vsguard import scheduled_departure
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, VS_FRESH, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_skip_check, vs_solo_bait_cand,
@@ -162,6 +161,7 @@ def _emit_muster(c):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fse_, be), b=b.const('f64', BC_FOOT_NEAR), offset='fsl')
     fsg = b.field(fss, 'siege')
     fb.op('JNull', reg=fsg, offset='fsl')
+    _skip_raider_occupation(fb, b, fac, fss, 'fsl')
     fsf = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=fsf, src=b.field(fsg, 'besiegingFaction'))
     fb.op('JNotNull', reg=fsf, offset='fs_h')
@@ -343,19 +343,7 @@ def _emit_muster(c):
         skip_other_occhold(fb, b, cx, helpers, ffa, tgt, lp, new_ids=c.new_ids, tmp=ok)
         ff_att_r_gate(fb, b, att, vsm, sbait, ffa, tgt, ld, BC_ATT_R, lp, lp + '_c')
         fb.label(lp + '_c')
-        # A nearby staging point does not make an army a besieger. Price the same departure as the gather pass.
-        readiness = capture_readiness(c, ffa, tgt)
-        fb.op('JEq', a=readiness, b=b.const('i32', FF_REFILL), offset=lp + '_rf')
-        fb.op('JEq', a=readiness, b=b.const('i32', FF_CLOSE), offset=lp + '_w2')
-        _refill_gate(fb, b, cx, ffa, lp + '_rf', lp + '_w', q=ffq)
-        # ... nor one that cannot walk to the village with BC_VIL_ARR left (the claim loop's own gate, `_village_leg`): it would stand
-        # in the pack's count and never go (killplan 20261218-043714: P 320k counted, no army walked)
-        fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', ffa), b=b.const('f64', 0), offset=lp + '_w2')
-        ffae, ffte = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
-        fb.op('Mov', dst=ffae, src=ffa)
-        fb.op('Mov', dst=ffte, src=tgt)
-        _village_leg(fb, b, cx, helpers, fac, ffae, ffte, b.call('ent.Army.get_supply', ffa), lp + '_rf', army=ffa, new_ids=c.new_ids, tmp=ok)
-        fb.label(lp + '_w2')
+        require_capture_readiness(c, ffa, tgt, lp + '_rf')
         fb.op('Call1', dst=ffq, fun=pw, arg0=ffa)
         fb.op('Add', dst=ffp, a=ffp, b=ffq)
         fb.op('JAlways', offset=lp)
@@ -408,6 +396,7 @@ def _emit_muster(c):
     # Check siege/occupation ownership before `_village_leg` so expiring Supply Drop never drops an active siege/Annex.
     ffsg = b.field(ffs, 'siege')
     fb.op('JNull', reg=ffsg, offset='ffl')
+    _skip_raider_occupation(fb, b, fac, ffs, 'ffl')
     ffbf = b.field(ffsg, 'besiegingFaction')
     fb.op('JNull', reg=ffbf, offset='ffl_bs')
     fb.op('JNotEq', a=ffbf, b=fac, offset='ffl')  # someone else besieges it
@@ -961,18 +950,7 @@ def _emit_muster(c):
     _skip_bk_excluded(c, ffga, 'ffgl')
     _ff_available(ffga, ffv, 'ffgl_free', 'ffgl')
     skip_other_occhold(fb, b, cx, helpers, ffga, ffv, 'ffgl', new_ids=c.new_ids, tmp=ok)
-    gathered = capture_readiness(c, ffga, ffv)
-    fb.op('JEq', a=gathered, b=b.const('i32', FF_REFILL), offset='ffgl')
-    # ... and only one that can walk to the village with BC_VIL_ARR left (the claim loop's gate: an army it refuses never goes, so its power
-    # must not open the launch; killplan 20261218-043714 `footgo` x3, no army walked)
-    fb.op('JEq', a=gathered, b=b.const('i32', FF_CLOSE), offset='ffgl_c')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ffga), b=_ratio(fb, b, BC_DEP_LIFE), offset='ffgl')
-    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', ffga), b=b.const('f64', 0), offset='ffgl_c')
-    ffge, fftg = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=ffge, src=ffga)
-    fb.op('Mov', dst=fftg, src=ffv)
-    _village_leg(fb, b, cx, helpers, fac, ffge, fftg, b.call('ent.Army.get_supply', ffga), 'ffgl', army=ffga, new_ids=c.new_ids, tmp=ok)
-    fb.label('ffgl_c')
+    require_capture_readiness(c, ffga, ffv, 'ffgl')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffga, ffv), b=b.const('f64', BC_AT_RING), offset='ffgl_y')
     _dist2(fb, b, ffga, gpx, gpy, gpq, gpd)
     fb.op('JSGt', a=gpq, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='ffgl')
@@ -1064,25 +1042,10 @@ def _emit_muster(c):
     _ours_claimed(x, 'mu_att', 'mu')
     fb.label('mu_ready')
     skip_withdrawing(fb, b, cx, x, t, 'mu')
-    # refill first (user 2026-10-25: Harkonnen turned back with bleeding units; it could have resupplied first): below
-    # BC_DEP_SUP supply or BC_DEP_LIFE life it isn't mustered: vanilla resupplies it
-    # Already committed besiegers keep walking. Fresh troops in the same radius still need a viable leg.
-    march = capture_readiness(c, x, ffv)
-    fb.op('JEq', a=march, b=b.const('i32', FF_CLOSE), offset='muw_ok')
     fb.op('JTrue', cond=cfm, offset='muw_ok')  # held marcher: no refill gate, it walks to staging
     fb.op('JNull', reg=village, offset='muw_bs')
-    # a village (our capture / the partner's foothold): the army must arrive with the walk paid and BC_VIL_ARR left, not the base
-    # fight's BC_DEP_SUP share (the village's occupation range stops the drain; Annex / Pillage then resupply it). Off our land the
-    # leg is the route to the village, from our land the village's own distance to our no-drain ground when that is shorter
-    muv = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=muv, src=x)
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=_ratio(fb, b, BC_DEP_LIFE), offset='mu_gl')
-    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', x), b=b.const('f64', 0), offset='muw_ok')
-    muwk = b.var_bool(False)
-    fb.op('JNotEq', a=march, b=b.const('i32', FF_WALKING), offset='muw_leg')
-    fb.op('Bool', dst=muwk, value=True)
-    fb.label('muw_leg')
-    _village_leg(fb, b, cx, helpers, fac, muv, mgt, b.call('ent.Army.get_supply', x), 'mu_gs', walker=muwk, army=x, new_ids=c.new_ids, tmp=ok)
+    # Even before launch a rally claim blocks Resupply and consumes a place in the pack.
+    require_capture_readiness(c, x, village, 'mu_gs', wounded='mu_gl', backing=fsv)
     fb.op('JAlways', offset='muw_ok')
     fb.label('mu_gl')  # refused on life (counted for the `mskip` row)
     fb.op('Incr', dst=ngl)
@@ -1126,9 +1089,6 @@ def _emit_muster(c):
     fb.op('JTrue', cond=cfm, offset='mu_att')
     fb.op('Call1', dst=ok, fun=helpers['occhold'], arg0=x)
     fb.op('JTrue', cond=ok, offset='mu_nsp')  # active village occupier stays claimed even when ffv's ffcap is full
-    fb.op('JFalse', cond=ffgo, offset='mu_cap')
-    fb.op('JEq', a=march, b=b.const('i32', FF_REFILL), offset='mu_gs')
-    fb.label('mu_cap')
     ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, BC_ATT_R, 'mu', 'mu_fok', sbait=sbait)
     fb.label('mu_fok')
     fb.op('JAlways', offset='mu_ac')
@@ -1241,6 +1201,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=stg, offset='mu')
     # leave armies already in Patrol(stg), throttle bcmv, and jump straight to mu_pat when a shuttle beats walking
     # (aimod_eta < walk, e.g. Base #1 -> Base #2 / forward Airfield); otherwise route around deep desert
+    muv = fb.reg(cx.t('ent.Entity'))
     _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, muap, snj, muix, 'mu', 'mu_pat', 'mu_rt', new_ids=c.new_ids)
     _route_move(x, stg, 'mu_pat', 'mu')
     fb.label('mu_pat')

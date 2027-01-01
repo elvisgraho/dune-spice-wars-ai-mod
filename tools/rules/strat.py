@@ -341,6 +341,9 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=why, src=fb.string('gone'))
     psg = b.field(pv, 'siege')
     fb.op('JNull', reg=psg, offset='drop_quiet')
+    fb.op('Mov', dst=why, src=fb.string('raiders'))
+    _skip_raider_occupation(fb, b, fac, pv, 'drop')
+    fb.op('Mov', dst=why, src=fb.string('gone'))
     bf = b.field(psg, 'besiegingFaction')
     fb.op('JNull', reg=bf, offset='pfree')
     fb.op('JNotEq', a=bf, b=fac, offset='drop_quiet')  # another faction besieges it
@@ -743,6 +746,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     vsg = b.field(v, 'siege')
     fb.op('JNull', reg=vsg, offset='v')
     fb.op('JNotNull', reg=b.field(vsg, 'besiegingFaction'), offset='v')
+    _skip_raider_occupation(fb, b, fac, v, 'v')
     fb.op('JTrue', cond=b.call('ent.Structure.hasUWHeadquarters', v, fac), offset='v')
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ve, fac), offset='v')  # Devastated (pillaged) etc.
     fl = b.call('haxe.ds.ObjectMap.get', sfail, fb.dyn(ve))
