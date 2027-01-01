@@ -7,7 +7,7 @@ from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
 from rules.council.obj import _pair_map
 from rules.council.smart import FACTION_MALUSES, GLOBAL_BONUSES
-from rules.dmz import _borders, _near_base
+from rules.dmz import DMZ_INVALID, DMZ_OBS_FRESH
 from rules.pairs import propose, PK_BKWAR, PK_DMZ
 from rules.paircost import _war_funds_payable
 from rules.warready import build_war_ready
@@ -127,14 +127,6 @@ def _fl_end(fb, idx_r, lp, nx):
     fb.op('JAlways', offset=lp)
 
 
-def _emit_dmzn(fb, b, cx, a, c, dst):
-    sk, dv = _uid('cdn'), b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'dmzn', a), fb.dyn(c))
-    fb.op('Mov', dst=dst, src=b.const('i32', 0))
-    fb.op('JNull', reg=dv, offset=sk)
-    fb.op('SafeCast', dst=dst, src=dv)
-    fb.label(sk)
-
-
 def _has_active_treaty(fb, b, cx, st, a, c, dst):
     u, dm = _uid('rht'), b.field(st, 'diplomacy')
     fb.op('Bool', dst=dst, value=False)
@@ -147,30 +139,28 @@ def _has_active_treaty(fb, b, cx, st, a, c, dst):
     fb.label(u + 'dn')
 
 
-def _find_border_vil(fb, b, cx, st, land_fn, fac, peer, dst_v):
-    """Find `peer`'s closest attackable border village (not main base, not near `peer`'s active main base)."""
+def _find_border_vil(fb, b, cx, st, helpers, fac, peer, dst_v):
+    """Prefer a funded, locally supported border action, then the shortest walk from our land."""
     u, vils = _uid('fbv'), b.field(st, 'villages')
     fb.op('Null', dst=dst_v)
     fb.op('JNull', reg=vils, offset=u + 'dn')
     vi = fb.reg(cx.t('i32'))
+    rank, best = fb.reg(cx.t('i32')), b.var_i32(DMZ_INVALID)
     bd, d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     ve = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bd, src=b.const('f64', 1e9))
     _arr_begin(fb, b, cx, vils, vi, u + 'lp', u + 'dn')
     v = b.as_a(b.call('hl.types.ArrayObj.getDyn', vils, vi), 'ent.Structure', u + 'nx')
     fb.op('Mov', dst=ve, src=v)
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ve), offset=u + 'nx')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset=u + 'nx')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=peer, offset=u + 'nx')
-    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ve, fac), offset=u + 'nx')
-    vz = b.call('ent.Entity.get_zone', ve)
-    fb.op('JNull', reg=vz, offset=u + 'nx')
-    _borders(fb, b, cx, vz, fac, u + 'bd')
-    fb.op('JAlways', offset=u + 'nx')
-    fb.label(u + 'bd')
-    _near_base(fb, b, cx, peer, v, u + 'nx')
-    fb.op('Call2', dst=d, fun=land_fn, arg0=fac, arg1=ve)
+    fb.op('Call3', dst=rank, fun=helpers['dmz_site'], arg0=fac, arg1=peer, arg2=v)
+    fb.op('JEq', a=rank, b=b.const('i32', DMZ_INVALID), offset=u + 'nx')
+    fb.op('JSLt', a=rank, b=best, offset=u + 'nx')
+    fb.op('Call2', dst=d, fun=helpers['land'], arg0=fac, arg1=ve)
+    fb.op('JSGt', a=rank, b=best, offset=u + 'pick')
     fb.op('JSGte', a=d, b=bd, offset=u + 'nx')
+    fb.label(u + 'pick')
+    fb.op('Mov', dst=best, src=rank)
     fb.op('Mov', dst=bd, src=d)
     fb.op('Mov', dst=dst_v, src=v)
     _fl_end(fb, vi, u + 'lp', u + 'nx')
@@ -740,9 +730,12 @@ def build_pivot_update(cx, helpers):
         _war_funds_payable(fb, b, cx, 0, 1, b.call('ent.Faction.getResource', 0, b.const('i32', RES_INFLUENCE)), unpayable='dis', invalid='dis')
         _emit_war_hp_scan(fb, b, cx, st, 'dis', wact_fn=wact_fn, out_hot=hot)
         # 3. Require at least 1 border village (`dmzn >= 1`, or `>= PIV_TREATY_DMZN` when breaking an active treaty).
-        dmzn, min_dn = fb.reg(i32), fb.reg(i32)
+        min_dn = fb.reg(i32)
         htrt = fb.reg(cx.t('bool'))
-        _emit_dmzn(fb, b, cx, 0, 1, dmzn)
+        age = _age(fb, b, cx, _pair_map(fb, b, cx, 'dmzo', 0), 1, b.field(st, 'time'), 'dis')
+        fb.op('JSLt', a=age, b=b.const('f64', 0), offset='dis')
+        fb.op('JSGt', a=age, b=b.const('f64', DMZ_OBS_FRESH), offset='dis')
+        dmzn = _map_val(fb, b, cx, _pair_map(fb, b, cx, 'dmzn', 0), 1, 'dis', typ='i32')
         _has_active_treaty(fb, b, cx, st, 0, 1, htrt)
         fb.op('Mov', dst=min_dn, src=b.const('i32', 1))
         fb.op('JFalse', cond=htrt, offset='dchk')
@@ -754,13 +747,15 @@ def build_pivot_update(cx, helpers):
         mp, ep, req = (fb.reg(f64) for _ in range(3))
         fb.op('Call2', dst=mp, fun=helpers['fpow'], arg0=0, arg1=0)
         fb.op('JSLt', a=mp, b=b.const('f64', RALLY_MIN_H), offset='dis')
-        fb.op('JTrue', cond=htrt, offset='ep_chk')
-        fb.op('JTrue', cond=hot, offset='arm')
-        fb.label('ep_chk')
         fb.op('Call2', dst=ep, fun=helpers['fpow'], arg0=1, arg1=0)
         fb.op('JSLt', a=ep, b=b.const('f64', PIV_MIN_EP), offset='dis')
+        # A distracted rival relaxes the normal margin to parity. Never waive evidence or treaty protection.
+        fb.op('Mov', dst=req, src=ep)
+        fb.op('JTrue', cond=htrt, offset='ep_treaty')
+        fb.op('JTrue', cond=hot, offset='ep_cmp')
         fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, PIV_FPOW_K))
-        fb.op('JFalse', cond=htrt, offset='ep_cmp')
+        fb.op('JAlways', offset='ep_cmp')
+        fb.label('ep_treaty')
         fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, PIV_TREATY_K))
         fb.label('ep_cmp')
         fb.op('JSLt', a=mp, b=req, offset='dis')
@@ -888,7 +883,7 @@ def build_rep_tick(cx, helpers):
         fb.op('JAlways', offset='rlg')
         fb.label('cp3')
         fb.op('JNotEq', a=pv, b=b.const('i32', 3), offset='cpl')
-        _find_border_vil(fb, b, cx, st, helpers['land'], fac, pf, sv)
+        _find_border_vil(fb, b, cx, st, helpers, fac, pf, sv)
         fb.op('JNull', reg=sv, offset='cpl')
         propose(fb, b, cx, fac, pf, PK_DMZ, t, village=sv)
         fb.op('JAlways', offset='rlg')

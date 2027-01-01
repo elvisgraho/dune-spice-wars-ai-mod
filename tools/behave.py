@@ -144,7 +144,7 @@ from rules.ops import build_ops_block, build_ops_gate
 from rules.fopen import build_fopen
 from rules.isai import build_isai_guard
 from rules.vgate import gate_tick
-from rules.dmz import build_dmz, build_dmzin, build_dmzv, build_encl, build_pguard
+from rules.dmz import build_dmz, build_dmz_site, build_dmzin, build_dmzv, build_encl, build_pguard
 from rules.vheg import build_vheg, build_stake
 from rules.claim import build_fclaim
 from rules.strike import build_strike, build_striking, strike_skip
@@ -405,6 +405,8 @@ def _install(cx, helpers, new_ids):
     helpers['spare_pw'] = build_spare_pw(cx, helpers)
     helpers['front_budget'] = build_front_budget(cx, helpers)
     helpers['trust_ok'] = build_trust_ok(cx, helpers)
+    helpers['dmz_site'] = build_dmz_site(cx, helpers)
+    new_ids.add(helpers['dmz_site'])
     helpers['pivot_state'] = build_pivot_state(cx, helpers)
     helpers['rep_delta'] = build_rep_delta(cx)
     helpers['rep_war'] = build_rep_war(cx)

@@ -491,6 +491,7 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('Mul', dst=req, a=req, b=_ratio(fb, b, BULLY_HYST))
     fb.op('JAlways', offset='ef_str')
     fb.label('ef_pstr')
+    fb.op('JSLte', a=ep, b=zero, offset='ef_nx')  # no known enemy army cannot establish a power advantage
     fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, BULLY_PEACE_RATIO))
     fb.label('ef_str')
     fb.op('JSLt', a=mp, b=req, offset='ef_nx')

@@ -27,7 +27,7 @@ from rules.factions.hooks import (
     emit_dmz_power_ratio, emit_has_force_peace_councillor, emit_has_truce_power_councillor,
 )
 from rules.vgate import vanilla_gate
-from rules.bkstate import (CAMP_BASE, REAL_ETA, ETA_MAX, LEADER, ROUTES_RAW, V_TGT, V_TGT2, plan_level_below, raw_routes)
+from rules.bkstate import (CAMP_BASE, REAL_ETA, ETA_MAX, LEADER, V_TGT, V_TGT2, plan_level_below, raw_routes)
 from rules.pairs import (_pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote,
                          ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE)
 from rules.dmz import DMZ_OBS_FRESH
@@ -511,11 +511,10 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('JSLte', a=dc, b=b.const('i32', 0), offset='end')
     fb.label('dmz_trig')
     dvv = b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'dmzvia', fac), fb.dyn(sender))
-    fb.op('JNull', reg=dvv, offset='dmz_vok')
+    fb.op('JNull', reg=dvv, offset='end')
     dvi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=dvi, src=dvv)
     fb.op('JSLte', a=dvi, b=b.const('i32', 0), offset='end')
-    fb.label('dmz_vok')
     _plan_hold(fb, b, cx, fac, sender, 'end')
     spv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spost'), fb.dyn(fac))
     fb.op('JNull', reg=spv, offset='dmz_nrec')
@@ -528,6 +527,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         fb.op('Call2', dst=dmp, fun=helpers['fpow'], arg0=fac, arg1=fac)
         fb.op('JSLt', a=dmp, b=b.const('f64', RALLY_MIN_H), offset='end')
         fb.op('Call2', dst=dep, fun=helpers['fpow'], arg0=sender, arg1=fac)
+        fb.op('JSLte', a=dep, b=b.const('f64', 0), offset='end')
         emit_dmz_power_ratio(fb, b, cx, fac, dbq, DMZ_B, DMZ_B_FREMEN)
         fb.op('Mul', dst=dbq, a=dbq, b=dep)
         fb.op('JSLt', a=dmp, b=dbq, offset='end')

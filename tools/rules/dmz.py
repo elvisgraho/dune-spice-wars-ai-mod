@@ -31,9 +31,12 @@ whatever E's border count, pressable against a stronger E (strat), and one break
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bkstate import CAMP_BASE, LEADER, PHASE, SEEN, V_RESP
+from rules.budget import AUTH_NON_DENIAL_ANNEX, AUTH_NON_DENIAL_LIB, emit_auth_avail
 from rules.earlybully import emit_bully_tgt
 from rules.factions.hooks import emit_dmz_truce_breaker
+from rules.join import _is_assassin
 from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD, ST_PARTNER  # noqa: F401  (strat reads _pair_map from here)
+from rules.siegeforecast import emit_besieged
 from rules.stratframe import emit_is_vtarget
 
 DMZ_OBS_FRESH = DMZ_T * 6  # s (30s): DMZ observation freshness window shared with peace.py
@@ -50,6 +53,7 @@ DMZ_VSC_SPEC = 50          # target-village score bonus for Special Regions (aiW
 DMZ_VSC_DEV = 15           # target-village score bonus for CraftsWorkshop / developed villages (>= 2 buildings)
 DMZ_TREATIES = ('TradeAgreement', 'ResearchAgreement', 'PoliticalAgreement')
 DMZ_BCAMP_HOLD = 120.0     # s: active/recently-paused Phase >= 1 base-kill campaign suppresses distracting DMZ wars
+DMZ_INVALID, DMZ_WAIT_AUTH, DMZ_READY = 0, 1, 2  # site ranking shared by both producers and the dispatcher
 
 
 def _borders(fb, b, cx, z, fac, yes):
@@ -238,6 +242,110 @@ def build_dmzv(cx):
     return fb.build()
 
 
+def _known_village(fb, b, fac, v, skip):
+    seen = _uid('dmzseen')
+    fb.op('JTrue', cond=b.call('ent.Structure.isReconnedFaction', v, fac), offset=seen)
+    fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, v), offset=skip)
+    fb.label(seen)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', v), offset=skip)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset=skip)
+
+
+def _visible_claimant(fb, b, cx, fac, v, skip):
+    """Return the visible besieger or occupier. A vacated village no longer justifies a war."""
+    fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, v), offset=skip)
+    sg = b.field(v, 'siege')
+    fb.op('JNull', reg=sg, offset=skip)
+    taking = _uid('dmztake')
+    attacker = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=attacker, src=b.field(sg, 'besiegingFaction'))
+    fb.op('JNotNull', reg=attacker, offset=taking)
+    fb.op('Mov', dst=attacker, src=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg))
+    fb.op('JNull', reg=attacker, offset=skip)
+    fb.label(taking)
+    return attacker
+
+
+def build_dmz_site(cx, helpers):
+    """Rank the actual proposed site, including local combat readiness and the dispatcher's Authority holds."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('i32'))
+    b = B(fb)
+    fac, peer, v = 0, 1, 2
+    result = b.var_i32(DMZ_INVALID)
+    guard = fb.try_()
+    for arg in (fac, peer, v):
+        fb.op('JNull', reg=arg, offset='end')
+    _known_village(fb, b, fac, v, 'end')
+    z = b.call('ent.Entity.get_zone', v)
+    fb.op('JNull', reg=z, offset='end')
+    _borders(fb, b, cx, z, fac, 'border')
+    fb.op('JAlways', offset='end')
+    fb.label('border')
+    fb.op('JNull', reg=b.field(v, 'siege'), offset='end')
+    owner = b.call('ent.Entity.get_owner', v)
+    fb.op('JNotNull', reg=owner, offset='owned')
+    fb.op('JNotEq', a=_visible_claimant(fb, b, cx, fac, v, 'end'), b=peer, offset='end')
+    fb.op('JAlways', offset='target')
+    fb.label('owned')
+    fb.op('JNotEq', a=owner, b=peer, offset='end')
+    _near_base(fb, b, cx, peer, v, 'end')
+    emit_besieged(fb, b, cx, fac, v, 'target')
+    fb.op('JAlways', offset='end')
+    fb.label('target')
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', v, fac), offset='end')
+    bully = emit_bully_tgt(fb, b, cx, fac)
+    need, radius = b.var_i32(DMZ_VIABLE_N), b.var_f64(DMZ_STRIKE_R)
+    fb.op('JNotEq', a=peer, b=bully, offset='local')
+    fb.op('Mov', dst=need, src=b.const('i32', DMZ_BULLY_N))
+    fb.op('Mov', dst=radius, src=b.const('f64', DMZ_BULLY_R))
+    fb.label('local')
+    count, ground = b.var_i32(0), b.var_bool(False)
+    power = fb.reg(cx.t('f64'))
+    armies, n = _my_armies(fb, b, fac, 'end')
+    a = _army_loop(fb, b, armies, n, fb.reg(cx.t('i32')), 'army', 'end')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='army')
+    fb.op('JNotNull', reg=b.field(a, 'occupiedStructure'), offset='army')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, v), b=radius, offset='army')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, RAID_LIFE), offset='army')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=b.const('f64', 0), offset='supplied')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', a), b=b.const('f64', 0), offset='army')
+    fb.label('supplied')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset='available')
+    enemy = b.call('ent.Entity.getFightingTarget', a)
+    fb.op('JNull', reg=enemy, offset='army')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', enemy), b=peer, offset='army')
+    fb.label('available')
+    _is_assassin(fb, b, cx, a, 'army')
+    fb.op('Call1', dst=power, fun=helpers['pw'], arg0=a)
+    fb.op('JSLte', a=power, b=b.const('f64', 0), offset='army')
+    fb.op('Incr', dst=count)
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='counted')
+    fb.op('Bool', dst=ground, value=True)
+    fb.label('counted')
+    fb.op('JFalse', cond=ground, offset='army')
+    fb.op('JSLt', a=count, b=need, offset='army')
+
+    # Keep an unaffordable target for the wait row only when no payable alternative exists.
+    fb.op('JNull', reg=owner, offset='annex')
+    fb.op('JEq', a=peer, b=bully, offset='liberate')
+    inside = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=inside, fun=helpers['dmzin'], arg0=fac, arg1=v)
+    fb.op('JTrue', cond=inside, offset='annex')
+    for action, flags in (('Liberate', AUTH_NON_DENIAL_LIB), ('Annex', AUTH_NON_DENIAL_ANNEX)):
+        fb.label(action.lower())
+        cost = _annex_cost(fb, b, cx, v, fac, action)
+        fb.op('JSLte', a=cost, b=b.const('f64', 0), offset='ready')
+        fb.op('JSLte', a=cost, b=emit_auth_avail(fb, b, cx, fac, flags), offset='ready')
+        fb.op('Mov', dst=result, src=b.const('i32', DMZ_WAIT_AUTH))
+        fb.op('JAlways', offset='end')
+    fb.label('ready')
+    fb.op('Mov', dst=result, src=b.const('i32', DMZ_READY))
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=result)
+    return fb.build()
+
+
 def _stance_partner(fb, b, cx, stance, fac, e, yes):
     """Jump to `yes` when the pair decision (rules/pairs.py `aimod_pstance`) reads e as our coalition partner: it never
     declares a war on one, so a proposal it would only drop (logged as a `pdec` wait, every pass) is not made."""
@@ -296,12 +404,13 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JNull', reg=bklv, offset='bkl_dn')
     fb.op('Mov', dst=bkl, src=b.as_a(bklv, 'ent.Faction', 'bkl_dn'))
     fb.label('bkl_dn')
-    k, i, n, cap, nz, zi_, enc, j, vcnt, via, wcnt, sc, best_sc, vsc, dv_sc, is_encl, bk, req_n = (
-        fb.reg(cx.t('i32')) for _ in range(18)
+    k, i, n, cap, nz, zi_, enc, via, wcnt, sc, best_sc, vsc, dv_sc, is_encl, bk = (
+        fb.reg(cx.t('i32')) for _ in range(15)
     )
-    mp, ep, q, best_ep, awf, req_r = (fb.reg(cx.t('f64')) for _ in range(6))
+    site, dv_rank = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    best_rank = b.var_i32(DMZ_INVALID)
+    mp, ep, q, best_ep, awf = (fb.reg(cx.t('f64')) for _ in range(5))
     dv = fb.reg(cx.t('ent.Structure'))   # highest-scoring attackable border/enclave/capture village (pdec's `afford` gate)
-    ve, dve_e, ae = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     best_e = fb.reg(cx.t('ent.Faction'))
     best_v = fb.reg(cx.t('ent.Structure'))
     fb.op('Null', dst=best_e)
@@ -322,6 +431,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('Mov', dst=cap, src=b.const('i32', 0))
     fb.op('Mov', dst=enc, src=b.const('i32', 0))
     fb.op('Null', dst=dv)
+    fb.op('Mov', dst=dv_rank, src=b.const('i32', DMZ_INVALID))
     fb.op('Mov', dst=dv_sc, src=b.const('i32', -1))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('v')
@@ -329,16 +439,14 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     v = b.cast(b.call('hl.types.ArrayObj.getDyn', villages, i), 'ent.Structure')
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=v, offset='v')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset='v')
+    _known_village(fb, b, fac, v, 'v')
     vz = b.call('ent.Entity.get_zone', v)
     fb.op('JNull', reg=vz, offset='v')
     vo = b.call('ent.Entity.get_owner', v)
     fb.op('JEq', a=vo, b=e, offset='own')
     fb.op('JNotNull', reg=vo, offset='v')
     # neutral: E besieging it (a capture)
-    vsg = b.field(v, 'siege')
-    fb.op('JNull', reg=vsg, offset='v')
-    fb.op('JNotEq', a=b.field(vsg, 'besiegingFaction'), b=e, offset='v')
+    fb.op('JNotEq', a=_visible_claimant(fb, b, cx, fac, v, 'v'), b=e, offset='v')
     _borders(fb, b, cx, vz, fac, 'capy')
     fb.op('JAlways', offset='v')
     fb.label('capy')
@@ -359,8 +467,10 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('Mov', dst=is_encl, src=b.const('i32', 1))
     # Score attackable border/enclave/capture candidates so `dv` picks highest ROI (not arbitrary array order)
     fb.label('vscore')
-    fb.op('Mov', dst=ve, src=v)
-    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ve, fac), offset='v')
+    fb.op('JSLt', a=mp, b=b.const('f64', RALLY_MIN_H), offset='v')
+    fb.op('Call3', dst=site, fun=helpers['dmz_site'], arg0=fac, arg1=e, arg2=v)
+    fb.op('JSLte', a=site, b=b.const('i32', DMZ_INVALID), offset='v')
+    fb.op('JSLt', a=site, b=dv_rank, offset='v')
     fb.op('Mov', dst=vsc, src=b.const('i32', 0))
     fb.op('JEq', a=is_encl, b=b.const('i32', 0), offset='vsc_sp')
     fb.op('Add', dst=vsc, a=vsc, b=b.const('i32', DMZ_VSC_ENCL))
@@ -374,6 +484,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JSLt', a=awf, b=b.const('f64', 20), offset='vsc_dev')
     fb.op('Add', dst=vsc, a=vsc, b=b.const('i32', DMZ_VSC_SPEC))
     fb.label('vsc_dev')
+    fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, v), offset='vsc_cmp')
     vbp = b.field(v, 'buildings')
     fb.op('JNull', reg=vbp, offset='vsc_cmp')
     barr = b.cast(b.field(vbp, 'array'), 'hl.types.ArrayObj')
@@ -395,7 +506,10 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JFalse', cond=b.call('ent.BaseBuilding.get_isWorking', vbd), offset='vsc_cwl')
     fb.op('Add', dst=vsc, a=vsc, b=b.const('i32', DMZ_VSC_DEV))
     fb.label('vsc_cmp')
+    fb.op('JSGt', a=site, b=dv_rank, offset='vsc_pick')
     fb.op('JSLte', a=vsc, b=dv_sc, offset='v')
+    fb.label('vsc_pick')
+    fb.op('Mov', dst=dv_rank, src=site)
     fb.op('Mov', dst=dv_sc, src=vsc)
     fb.op('Mov', dst=dv, src=v)
     fb.op('JAlways', offset='v')
@@ -423,10 +537,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     b.call('haxe.ds.ObjectMap.set', obs_c, fb.dyn(e), fb.dyn(cap))
     b.call('haxe.ds.ObjectMap.set', obs_e, fb.dyn(e), fb.dyn(enc))
     b.call('haxe.ds.ObjectMap.set', obs_t, fb.dyn(e), fb.dyn(t))
-    # Shared border-action viability (PLAN-CONSISTENCY §1D): fresh attackable target village, not in RECOVER posture,
-    # living power >= RALLY_MIN_H, and >= DMZ_VIABLE_N (4) healthy combat armies within DMZ_STRIKE_R (380u) of `dv`
-    # (for earlybully target `bltg`: >= DMZ_BULLY_N (3) within DMZ_BULLY_R (420u)).
-    # Published for both war and peace pairs so peace.py and dmz.py judge feasibility on the same facts.
+    # Keep raw pressure counts separate from an actionable site. Only a funded response can block a truce.
     fb.op('Mov', dst=via, src=b.const('i32', 0))
     fb.op('JSGte', a=n, b=b.const('i32', DMZ_PEACE), offset='vchk')
     fb.op('JSGt', a=enc, b=b.const('i32', 0), offset='vchk')
@@ -437,34 +548,21 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JSLte', a=cap, b=b.const('i32', 0), offset='vset')
     fb.label('vchk')
     fb.op('JNull', reg=dv, offset='vset')
-    fb.op('JSLt', a=mp, b=b.const('f64', RALLY_MIN_H), offset='vset')
     spv = b.call('haxe.ds.ObjectMap.get', spost, fb.dyn(fac))
     fb.op('JNull', reg=spv, offset='vnrec')
     spi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=spi, src=spv)
     fb.op('JEq', a=spi, b=b.const('i32', RECOVER_POST), offset='vset')
     fb.label('vnrec')
-    fb.op('Mov', dst=req_n, src=b.const('i32', DMZ_VIABLE_N))
-    fb.op('Mov', dst=req_r, src=b.const('f64', DMZ_STRIKE_R))
-    fb.op('JNotEq', a=e, b=bltg, offset='vreq_ok')
-    fb.op('Mov', dst=req_n, src=b.const('i32', DMZ_BULLY_N))
-    fb.op('Mov', dst=req_r, src=b.const('f64', DMZ_BULLY_R))
-    fb.label('vreq_ok')
-    fb.op('Mov', dst=dve_e, src=dv)
-    fb.op('Mov', dst=vcnt, src=b.const('i32', 0))
-    marr, malen = _my_armies(fb, b, fac, 'vset')
-    ma = _army_loop(fb, b, marr, malen, j, 'dva', 'vset')
-    fb.op('JNotNull', reg=b.field(ma, 'harvestComponent'), offset='dva')
-    fb.op('Mov', dst=ae, src=ma)
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=_ratio(fb, b, RAID_LIFE), offset='dva')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, dve_e), b=req_r, offset='dva')
-    fb.op('Incr', dst=vcnt)
-    fb.op('JSLt', a=vcnt, b=req_n, offset='dva')
-    fb.op('Mov', dst=via, src=b.const('i32', 1))
+    fb.op('Mov', dst=via, src=dv_rank)
     fb.label('vset')
-    b.call('haxe.ds.ObjectMap.set', obs_v, fb.dyn(e), fb.dyn(via))
+    funded = b.var_i32(0)
+    fb.op('JNotEq', a=via, b=b.const('i32', DMZ_READY), offset='post_via')
+    fb.op('Mov', dst=funded, src=b.const('i32', 1))
+    fb.label('post_via')
+    b.call('haxe.ds.ObjectMap.set', obs_v, fb.dyn(e), fb.dyn(funded))
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, fac, e), offset='war')
-    # peace / truce: require fresh DMZ evidence AND a viable border action (`via == 1`) before proposing PK_DMZ
+    # A locally ready but unfunded site can only produce an afford wait at dispatch.
     fb.op('JSLte', a=via, b=b.const('i32', 0), offset='f')
     # Suppress voluntary PK_DMZ when leading/accelerating or >= 18k Hegemony (unless earlybully target `bltg`)
     fb.op('JFalse', cond=lead_blk, offset='dmz_nlb')
@@ -492,6 +590,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
     fb.op('JNotNull', reg=dfs, offset='f')
     fb.op('Call2', dst=ep, fun=fpow, arg0=e, arg1=fac)
+    fb.op('JSLte', a=ep, b=b.const('f64', 0), offset='f')  # no sightings is not evidence of weakness
     fb.op('Mov', dst=q, src=_ratio(fb, b, DMZ_B))
     fb.op('JFalse', cond=fremen, offset='bq_blt')
     fb.op('Mov', dst=q, src=_ratio(fb, b, DMZ_B_FREMEN))
@@ -537,11 +636,14 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JNotEq', a=e, b=bltg, offset='dmz_nb')
     fb.op('Add', dst=sc, a=sc, b=b.const('i32', 50))
     fb.label('dmz_nb')
+    fb.op('JSGt', a=dv_rank, b=best_rank, offset='dmz_pick')
+    fb.op('JSLt', a=dv_rank, b=best_rank, offset='f')
     fb.op('JNull', reg=best_e, offset='dmz_pick')
     fb.op('JSGt', a=sc, b=best_sc, offset='dmz_pick')
     fb.op('JSLt', a=sc, b=best_sc, offset='f')
     fb.op('JSGte', a=ep, b=best_ep, offset='f')
     fb.label('dmz_pick')
+    fb.op('Mov', dst=best_rank, src=dv_rank)
     fb.op('Mov', dst=best_e, src=e)
     fb.op('Mov', dst=best_v, src=dv)
     fb.op('Mov', dst=best_sc, src=sc)
@@ -618,7 +720,6 @@ def build_pguard(cx, helpers, fpow, defend, pw, stance):
     fb.op('JNull', reg=villages, offset='end')
     fremen = fb.reg(cx.t('bool'))
     emit_dmz_truce_breaker(fb, b, cx, fac, fremen)
-    bltg = emit_bully_tgt(fb, b, cx, fac)
     i, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     q, mp, ep, ml, el, p = (fb.reg(cx.t('f64')) for _ in range(6))
     e = fb.reg(cx.t('ent.Faction'))
@@ -634,13 +735,7 @@ def build_pguard(cx, helpers, fpow, defend, pw, stance):
     fb.op('SafeCast', dst=q, src=akt)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGte', a=q, b=b.const('f64', AKEEP_T), offset='v')
-    sg = b.field(v, 'siege')
-    fb.op('JNull', reg=sg, offset='v')
-    fb.op('Mov', dst=e, src=b.field(sg, 'besiegingFaction'))
-    fb.op('JNotNull', reg=e, offset='have')
-    fb.op('Mov', dst=e, src=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg))
-    fb.op('JNull', reg=e, offset='v')
-    fb.label('have')
+    fb.op('Mov', dst=e, src=_visible_claimant(fb, b, cx, fac, v, 'v'))
     fb.op('JEq', a=e, b=fac, offset='v')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, fac, e), offset='v')
     # stronger overall

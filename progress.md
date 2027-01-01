@@ -59,6 +59,12 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Border war selection (offline only).** The latest archive `20270101-113728-b0c46f99-468528ed5f`
+  predates `80ae0d9`. All four `pdec act=war why=dmz` rows had `n=0 cap=0 s=null`
+  alongside matching `rep piv=3` rows. Atreides saw `E=0` at 2220 and 2480. Corrino
+  saw 181500 at 2660 and 24548 at 3240. Check that later DMZ declarations name a
+  real village and lead to contests or occupation. Watch `wait why=afford`, ordinary
+  DMZ truce refusals and missed openings against weakened rivals with few sightings.
 - **Base attack routes and arrival times (offline only).** In `20270101-113728-b0c46f99-468528ed5f`,
   Harkonnen targeted Corrino 2108. At `g=6180`, `kroute` read 1,590,451 defense at the
   other base 22224 against 641,737 column power. The same zone appeared at 6215 and

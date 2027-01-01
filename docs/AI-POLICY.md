@@ -672,6 +672,22 @@ coalition protection and checks on truce breaks (`dmz` observes and proposes; th
 the pair decision's, `pairs.py`). Consult the current action and border tests before generalizing
 an incident to all factions.
 
+Count known border villages separately from feasible attacks. A visible neutral siege still
+counts during occupation. Both border pressure and reputation proposals check each candidate
+for nearby healthy combat units with at least one ground unit. Exclude empty supply bars,
+occupiers, assassins, zero-power units and armies fighting someone else. Prefer a target with
+enough spendable Authority before ranking village value or distance. Charge Annex for a
+neutral or inside target, Liberate for other enemy villages and the early bully's enemy villages.
+The dispatcher rechecks the village, troops and budget. A guard proposal also needs its
+original rival still visibly taking the village. The ordinary DMZ truce veto requires a
+fresh, funded response.
+
+Voluntary border pressure and early bully selection need positive known enemy power.
+The reputation weak-flank path requires a border observation within `DMZ_OBS_FRESH` and
+at least `PIV_MIN_EP` known enemy power. Recent fighting elsewhere relaxes its 1.45 power
+ratio to parity. An active treaty still requires two border villages and a 1.65 ratio.
+The separate urgent leader and campaign checks retain their own thresholds.
+
 ### Objective selection
 
 `value.py` estimates economic value. `board.py` posts tasks and logs hypothetical decisions.
