@@ -41,9 +41,9 @@ PROACT_PREV_BONUS = 300.0 # effective distance credit (u) for resuming a valid d
 PROACT_CHOAM_MIN = 0.15   # public CHOAM share ratio threshold for proactive threat priority
 PROACT_CHOAM_BASE = 0.12  # baseline subtracted before scaling CHOAM threat credit
 PROACT_CHOAM_K = 4500.0   # effective distance credit (u) per unit of (choam_ratio - PROACT_CHOAM_BASE)
-PROACT_HEG_MIN = 12000.0  # public Hegemony threshold for proactive threat priority
+PROACT_HEG_MIN = 17000.0  # public Hegemony threshold for proactive threat priority
 PROACT_HEG_BASE = 10000.0 # baseline subtracted before scaling Hegemony threat credit
-PROACT_HEG_K = 0.08       # effective distance credit (u) per point of (heg - PROACT_HEG_BASE)
+PROACT_HEG_K = 0.05       # effective distance credit (u) per point of (heg - PROACT_HEG_BASE)
 PROACT_NODMG_T = 750      # s on an undamaged (>= PROACTIVE_STALL_HP) proactive target before threat-switch check
 PROACT_SWITCH_MARGIN = 250.0  # min eff_d advantage (u) another legal rival needs to preempt a stalled undamaged target
 PROACT_WIN_ETA = 22.0     # days: skip fresh proactive war if our own real non-military finish ETA <= this and fastest

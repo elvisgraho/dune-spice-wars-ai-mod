@@ -129,6 +129,8 @@ VK_FLOORL = 'vkfll'  # faction -> the days to the next strike (`lnd`) its runnin
 VP_PRESS_UNREACH_T = 30.0    # s: continuous Phase-0 true zero-reach (`REACH_ZERO_S`) before `mode=press` drops to `disrupt`
 VP_PRESS_UNREACH_CD = bks.REACH_FRESH  # after the last post expires, check for a new route once per reach window
 VP_PRESS_CRISIS_D = 15.0     # days: imminent finish window dropping +3d press re-entry hysteresis and enabling last-chance Hegemony press
+VP_PRESS_MAX_D, VP_PRESS_KEEP_D = 50.0, 55.0        # days: max real finish `elr` to enter / keep Hegemony `mode=press` (else `disrupt` first)
+VP_PRESS_HEG, VP_PRESS_HEG_KEEP = 22500.0, 21500.0  # public Hegemony threshold to enter / keep Hegemony `mode=press` regardless of `elr`
 # VK_EJ / VK_ET / VK_EH / VK_EO / VK_ER are defined in rules/vplan_eval.py (keyed by opponent + route)
 VK_SC = 'vksc'       # faction -> commit time of the latest strike on the campaign base it saw (map `bcsk`)
 VK_SH = 'vksh'       # faction -> the base's life ratio at that commit
@@ -855,14 +857,24 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_prs_m')
-    # ---- the whole kill does not fit: check next-strike `press` (hegemony always; CHOAM/Governor via single `nh_ok`
-    # readiness + incumbent continuity check in rules/vplan_eval.py, avoiding 4/5/4/5 -> lvl 1/2/1/2 churn).
+    # ---- the whole kill does not fit: check next-strike `press` (hegemony gated by elr <= VP_PRESS_MAX_D or
+    # heg >= VP_PRESS_HEG with keep hysteresis; CHOAM/Governor via `nh_ok` in rules/vplan_eval.py).
     pcnt = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=pcnt, src=b.const('i32', 0))
     nh_ok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=nh_ok, value=False)
     _ne(fb, b, rl, 'heg', 'v_prs_nh')
-    fb.op('JAlways', offset='v_prs_go')
+    fb.op('JTrue', cond=clo, offset='v_prs_go')
+    fb.op('Mov', dst=xs, src=b.const('f64', VP_PRESS_MAX_D))
+    fb.op('Mov', dst=ob, src=b.const('f64', VP_PRESS_HEG))
+    _ne(fb, b, inc, 'intervene', 'v_phg_c')
+    fb.op('Mov', dst=xs, src=b.const('f64', VP_PRESS_KEEP_D))
+    fb.op('Mov', dst=ob, src=b.const('f64', VP_PRESS_HEG_KEEP))
+    fb.label('v_phg_c')
+    fb.op('JSLte', a=elr, b=xs, offset='v_prs_go')
+    fb.op('JNull', reg=ldr, offset='v_rjt')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', ldr, b.const('i32', 7)), b=ob, offset='v_prs_go')
+    fb.op('JAlways', offset='v_rjt')
     fb.label('v_prs_nh')
     # Skip forcing level-2 `intervene` on `rl == 'gov'` when Governor charter is not scheduled (`CN_LIMIT == 'charter'`)
     # and `elr > VP_ACTIVE_STRIKE_HOLD_D`, UNLESS `ldr` also has an active CHOAM or Hegemony threat (no gov<->choam churn).
