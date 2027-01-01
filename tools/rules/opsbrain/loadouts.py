@@ -13,6 +13,7 @@ from rules.factions.espionage import WANTS
 from rules.opsbrain.designate import kit_land_target, land_level
 from rules.opsbrain.kinds import GENERIC_WANTS
 from rules.opsbrain.missions import _assassination, mission_present
+from rules.opsbrain.postings import skip_ended_rival
 from rules.world import _is_assassin
 
 
@@ -124,7 +125,7 @@ def keep_defense(fb, cx, flags, mid, keep):
 
 
 def _at_war(fb, b, cx, fac, state):
-    """Stop at the first opponent. Only loadouts with a war condition need this scan."""
+    """A war relation can outlive a defeated rival. Stop at the first live opponent."""
     loop, done = _uid('ww'), _uid('wwd')
     war = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=war, value=False)
@@ -139,6 +140,7 @@ def _at_war(fb, b, cx, fac, state):
     fb.op('JNull', reg=rival, offset=loop)
     fb.op('JEq', a=rival, b=fac, offset=loop)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, rival), offset=loop)
+    skip_ended_rival(fb, b, cx, rival, loop)
     fb.op('Bool', dst=war, value=True)
     fb.label(done)
     return war

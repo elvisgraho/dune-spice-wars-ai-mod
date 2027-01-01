@@ -13,6 +13,7 @@ from rules.building_policy import (
     emit_is_in_set, emit_map_centre, emit_remove_upgrade,
 )
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
+from rules.factions.vernius.economy import prioritize_node
 
 TURRET_EXPOSED_SOL = 100  # min net Solari/day for static map-exposure MissileBattery (standing threat stnd stays unconditional)
 
@@ -1043,7 +1044,7 @@ def redirect_all(cx, tid, w, new_ids, label):
 
 
 def build_bpick(cx, helpers, new_ids):
-    """Diagnostics: which building pair vanilla actually picks. In `BuildingManager.checkBuildings`, the first
+    """Apply Vernius's build order and record the actual pick. In `BuildingManager.checkBuildings`, the first
     getBuildingStructureScore call after `pickMapWeight` scores the picked pair (`selectedBestScore`); it goes through
     this wrapper (vanilla result unchanged) that logs `bpick` (f, s, k, sc) once per village per 30 s: why remote
     villages kept `afield` +100 rows for minutes without an Airfield (Atreides Marmah / Sharas)."""
@@ -1096,4 +1097,5 @@ def build_bpick(cx, helpers, new_ids):
     w = fb.build()
     new_ids.add(w)
     site.df['fun'].value = w
-    return {'bpick': 1}
+    prioritize_node(cx, helpers, ops[k0], new_ids)
+    return {'bpick': 1, 'node-first': 1}

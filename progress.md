@@ -59,6 +59,15 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Village construction and Vernius network (offline only, `vernius-grid-80`).**
+  In `2013b335c7`, Ash-wahad picked a Recruitment Office just after annexation.
+  Neural Node attempts hit construction at g132 and g193 before the office
+  finished at g251. In `fa576ec479` both Za-val and Qad-dalus had the same
+  refusal. The logs cannot establish node eligibility at the original draw.
+  Check village `bres` r41 across factions, parallel construction, `nodefirst`
+  followed by `bdone`, and the effect on early fuel, Plascrete and recruitment.
+  Also check war-only operation offers after elimination. In `2013b335c7`
+  Vernius fell at g4578 but remained Atreides' sole listed war at g6340.
 - **Vernius operations (offline only, `vernius-operations-79`).** In `b240f40b26`
   the level-two campaign had infantry, Guild 1, two free slots and 349 Intel at
   g5636–5646. The house loadout introduced in `3dc0fc6` filtered out Supply Drop

@@ -15,7 +15,8 @@ from rules.building_policy import (
     emit_res_prod, emit_res_stock, emit_struct_count_gate, emit_zone_has_owned_spice,
 )
 from rules.deploybase import DEPLOY_RES_MAP
-from rules.factions.common import jump_unless_councillor
+from rules.factions.common import is_faction, jump_unless_councillor
+from rules.factions.vernius.economy import VERNIUS_FC_ADD, emit_vernius_fcf_bonus
 from rules.factions.corrino.economy import RH_MAX_COR_1HOP
 from rules.factions.harkonnen.economy import check_rebuild_capacity, needs_manpower as hark_needs_manpower
 from rules.vgate import vanilla_gate
@@ -525,24 +526,29 @@ def emit_fc_needed(fb, b, cx, fac, yes_lbl):
     fb.label(u + 'n')
 
 
-def emit_fcf_bonus(fb, b, cx, fac, res, t, fc_low, fc_low_bonus, fc_need, fc_bonus):
-    """Boost `FuelCellFactory` on eligible `GeothermalEnergy`/`R_Volcano` villages when `dfuel` or
-    `SpacingGuildBranch` owned/constructing (verified by caller via `emit_fc_needed`): unconditional critical push
-    (`FC_CRIT_BONUS`) whenever gross FuelCell < `FC_GROSS_TARGET` (20) or free FuelCell < `FC_CRIT_FREE` (10),
-    else (for `dfuel` only) `fc_low_bonus` below `fc_low` and `fc_bonus` below `fc_need`."""
-    del t
+def emit_fcf_bonus(fb, b, cx, fac, res, fc_low, fc_low_bonus, fc_need, fc_bonus):
+    """One critical or comfort tier per eligible factory. Vernius always needs
+    fuel, including before doctrine initialization, and aims 15 cells higher."""
     u = _uid('fcf')
     fcn = emit_res_net(fb, b, fac, RES_FUEL)
     fcc = emit_res_prod(fb, b, fac, RES_FUEL)
+    emit_vernius_fcf_bonus(fb, b, cx, fac, res, fcn)
     fb.op('JSLt', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=u + 'cb')
     fb.op('JSGte', a=fcn, b=b.const('f64', FC_CRIT_FREE), offset=u + 'n')
     fb.label(u + 'cb')
     fb.op('Add', dst=res, a=res, b=b.const('f64', FC_CRIT_BONUS))
     fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'n')
+    comfort = fb.reg(cx.t('f64'))
+    is_faction(fb, b, cx, fac, 'Vernius', u + 'other')
+    fb.op('Sub', dst=comfort, a=fcn, b=b.const('f64', VERNIUS_FC_ADD))
+    fb.op('JAlways', offset=u + 'tier')
+    fb.label(u + 'other')
     emit_dfuel_active(fb, b, cx, fac, miss_lbl=u + 'd')
-    fb.op('JSGte', a=fcn, b=b.const('f64', fc_need), offset=u + 'd')
-    fb.op('JSGte', a=fcn, b=b.const('f64', fc_low), offset=u + 'm')
+    fb.op('Mov', dst=comfort, src=fcn)
+    fb.label(u + 'tier')
+    fb.op('JSGte', a=comfort, b=b.const('f64', fc_need), offset=u + 'd')
+    fb.op('JSGte', a=comfort, b=b.const('f64', fc_low), offset=u + 'm')
     fb.op('Add', dst=res, a=res, b=b.const('f64', fc_low_bonus))
     fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'm')

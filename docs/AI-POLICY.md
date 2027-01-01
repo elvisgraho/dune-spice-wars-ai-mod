@@ -490,6 +490,16 @@ proposing an action; it cannot grant permission to move another mission's army.
     enough Manpower for a regular infantry replacement. At 3 free CP keep the Gunner
     cost (30), at 4–11 keep the Trooper cost (40), and at 12+ require 75 before casting.
     Below 3 free CP require 40 before casting, or 28 with Cron Vatia.
+  - **Village construction.** After scoring and recording reservations, skip villages
+    with pending work unless the engine allows parallel upgrades. The main base
+    keeps its separate district selection.
+  - **Vernius construction.** When the draw picks ordinary production, check for
+    a Neural Node in the same village's remaining candidates. Connect first only
+    with an open slot and engine approval to start immediately. Preserve water,
+    defense, special requests and a Fuel Cell Factory using the last slot.
+    `nodefirst` records the deferred building and open slots. Vernius uses the
+    35 and 45 free Fuel Cell targets even before doctrine selection. A possible
+    future connection alone cannot suppress a factory's shortage bonus.
   - *Harkonnen Manpower (`factions/harkonnen/economy.py`, `need.py`)* prices production
     against 18 net per day instead of 12 to cover recurring manual casts. Below both 75 stock
     and 18 net, prioritize Recruitment Offices and the main-base Recruit Center even at
@@ -562,6 +572,8 @@ proposing an action; it cannot grant permission to move another mission's army.
     Affordability still uses the engine quote, ignoring resources with no charge.
     Campaigns cannot evict these held defenses to free a slot. Cell Search can still
     take a protected slot as a last resort. Spending at home can delay the next strike.
+  - **Wartime operations.** A war-only purchase requires at least one opponent
+    still in the game. A defeated faction can retain its war relation.
   - **Vernius operations.** The Ixian Core already tethers nearby drones. During a
     main-base alert, defer new Ambient Connection purchases. Keep an unused copy
     through the 15-day sweep for off-grid fights. A campaign or Cell Search can

@@ -1,15 +1,21 @@
 """Vernius economy helpers (Bolig districts, FuelCell comfort threshold, Main_NeuralCore / Main_SpiceLaboratory)."""
 from rules.building_policy import (
-    emit_count_village_kind, emit_get_kind, emit_is_kind, emit_res_net, emit_res_prod,
+    emit_check_add_idx, emit_count_village_kind, emit_is_in_set, emit_is_kind, emit_res_net, emit_res_prod,
 )
-from rules.common import RES_FUEL, RES_KNOWLEDGE, _uid
+from rules.common import B, FB, RES_FUEL, RES_KNOWLEDGE, _log_ev, _uid
 from rules.factions.common import has_councillor, is_faction
+from rules.vgate import vanilla_gate
+
+# Delay these ordinary investments by one day to connect the village. Keep defense,
+# water, Authority, wonders, special requests and unfamiliar buildings on their own priorities.
+NODE_BEFORE = ('RecruitmentOffice', 'PlascreteFactory', 'ResearchHub', 'Marketplace',
+               'FuelCellFactory', 'ProcessingPlant', 'DataCenter', 'MonitoringStation',
+               'ListeningPost', 'SpiceSilos', 'MaintenanceCenter')
 
 BOLIG_DIST_PROG_BONUS = 12.0    # extra pure-district progression weight when advancing a partial 3-slot district
 BOLIG_DIST_FINISH_BONUS = 25.0  # extra pure-district completion weight when completing an L2/L3 district
 
 VERNIUS_FC_ADD = 15             # +15 FuelCell comfort threshold for Vernius's all-mechanical army (FC_LOW 35, FC_NEED 45)
-VERNIUS_FC_GROSS_FLOOR = 20     # matches quirks.FC_GROSS_TARGET (avoid double-counting critical FCF boost)
 VERNIUS_FCF_CRIT = 8.0          # free FuelCell below which Vernius gets critical village FuelCellFactory boost
 VERNIUS_FCF_LOW = 15.0          # free FuelCell below which Vernius gets strong village FuelCellFactory boost
 VERNIUS_FCF_CRIT_BONUS = 80.0   # extra village FuelCellFactory boost at fc < 8 (beats Main_* reservations)
@@ -32,6 +38,74 @@ VERNIUS_SPICE_LAB_HI = 65.0     # Main_SpiceLaboratory boost when exploiting Spi
 VERNIUS_SPICE_LAB_BASE = 30.0   # Main_SpiceLaboratory baseline boost once unlocked
 VERNIUS_SL_SPP_MIN = 15.0       # min gross Spice/day for high Main_SpiceLaboratory priority
 _RES_SPICE = 0                  # resource sheet index of Spice
+
+
+def prioritize_node(cx, helpers, site, new_ids):
+    """Keep the weighted village choice, but connect it before ordinary production.
+
+    Only an actual key in the final score map can win. This respects pending
+    requests, global duplicate removal, siege, reservations and stall bans.
+    Never synthesize a replacement pair or change the map used for demolition.
+    """
+    orig = cx.fn('lib.$Extensions_pickMapWeight_logic_ai_AIStructureBuilding.pickMapWeight')
+    if site.df['fun'].value != orig.findex.value:
+        raise ValueError('node-first: unexpected checkBuildings draw')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    pick = fb.reg(ft.ret.value)
+    fb.op('CallN', dst=pick, fun=orig.findex.value, args=list(range(len(args))))
+    guard = fb.try_()
+    fb.op('JNull', reg=pick, offset='done')
+    s = b.cast(fb.get(pick, 's'), 'ent.Structure')
+    fb.op('JNull', reg=s, offset='done')
+    fac = b.call('ent.Entity.get_owner', s)
+    fb.op('JNull', reg=fac, offset='done')
+    is_faction(fb, b, cx, fac, 'Vernius', 'done')
+    vanilla_gate(fb, b, fac, 'done')
+    fb.op('JFalse', cond=b.call('ent.Structure.isVillage', s), offset='done')
+    kind = b.cast(fb.get(pick, 'k'), 'String')
+    fb.op('JNull', reg=kind, offset='done')
+    emit_is_in_set(fb, b, kind, NODE_BEFORE, 'check')
+    fb.op('JAlways', offset='done')
+    fb.label('check')
+    up = b.field(s, 'upgrades')
+    fb.op('JNull', reg=up, offset='done')
+    slots = b.call('ent.Structure.getEmptyOutpostSlots', s)
+    fb.op('JSLte', a=slots, b=b.const('i32', 0), offset='done')
+    # Geothermal sites are scarce. Preserve a factory that needs the last slot.
+    emit_is_kind(fb, b, kind, 'FuelCellFactory', 'node')
+    fb.op('JEq', a=slots, b=b.const('i32', 1), offset='done')
+    fb.label('node')
+    node = fb.string('NeuralNode')
+    # Same district and default options as checkBuildings. This includes actual
+    # affordability, network topology and pending construction at the chosen site.
+    reason, names = emit_check_add_idx(fb, b, cx, up, node, district=-1)
+    fb.op('JNotEq', a=reason, b=b.const('i32', names.index('Success')), offset='done')
+    keys_fn = next(f for f in cx.code.natives if f.name.resolve(cx.code) == 'hokeys' and f.lib.resolve(cx.code) == 'std')
+    keys = fb.reg(cx.code.types[keys_fn.type.value].definition.ret.value)
+    fb.op('Call1', dst=keys, fun=keys_fn.findex.value, arg0=b.field(0, 'h'))
+    fb.op('JNull', reg=keys, offset='done')
+    n, i, pair = fb.reg(cx.t('i32')), b.var_i32(), fb.reg(cx.t('dyn'))
+    fb.op('ArraySize', dst=n, array=keys)
+    b.loop_head('scan')
+    fb.op('JSGte', a=i, b=n, offset='done')
+    fb.op('GetArray', dst=pair, array=keys, index=i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=pair, offset='scan')
+    fb.op('JNotEq', a=b.cast(fb.get(pair, 's'), 'ent.Structure'), b=s, offset='scan')
+    key = b.cast(fb.get(pair, 'k'), 'String')
+    fb.op('JNull', reg=key, offset='scan')
+    emit_is_kind(fb, b, key, 'NeuralNode', 'scan')
+    fb.op('Mov' if ft.ret.value == cx.t('dyn') else 'SafeCast', dst=pick, src=pair)
+    _log_ev(fb, b, cx, helpers, 'nodefirst', [('f', fb.get(fac, 'kind')), ('s', s), ('deferred', kind),
+                                             ('slots', fb.dyn(slots))])
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=pick)
+    site.df['fun'].value = fb.build()
+    new_ids.add(site.df['fun'].value)
 
 
 def emit_bolig_district_bonus(fb, b, cx, fac, nxt_d, d_cap, res):
@@ -77,64 +151,17 @@ def emit_vernius_kn_value(fb, b, cx, fac, ri, base, dst, done_lbl):
     fb.label(miss)
 
 
-def emit_vernius_fcf_bonus(fb, b, cx, fac, res, fc_low, fc_low_bonus, fc_need, fc_bonus, s=None):
-    """Vernius `FuelCellFactory` crisis & comfort scoring:
-    - Keeps `NeuralNode` first on newly annexed connectable villages (`!isOnNeuralGrid(s)` with no `NeuralNode` yet).
-    - Adds strong FuelCell-crisis boosts at `fc < 8` (`+VERNIUS_FCF_CRIT_BONUS`) and `8 <= fc < 15`
-      (`+VERNIUS_FCF_LOW_BONUS`) regardless of `dfuel` init timing.
-    - Extends comfort thresholds by `+VERNIUS_FC_ADD` (`FC_LOW + 15`, `FC_NEED + 15`) without double-counting."""
-    u = _uid('vfcf')
-    done, ok_s, crit, low, mid, hi = u + 'd', u + 'o', u + 'c', u + 'l', u + 'm', u + 'h'
+def emit_vernius_fcf_bonus(fb, b, cx, fac, res, free):
+    """Extra crisis weight on top of the shared factory tiers. Node order is
+    decided separately, only when a node can actually start at the drawn site."""
+    done, low = _uid('vfcd'), _uid('vfcl')
     is_faction(fb, b, cx, fac, 'Vernius', done)
-    if s is not None:
-        fb.op('JTrue', cond=b.call('ent.Structure.isOnNeuralGrid', s), offset=ok_s)
-        up = b.field(s, 'upgrades')
-        fb.op('JNull', reg=up, offset=ok_s)
-        fb.op('JNotNull', reg=emit_get_kind(fb, cx, up, fb.string('NeuralNode')), offset=ok_s)
-        ng = b.call('ent.Faction.get_neuralGrid', fac)
-        fb.op('JNull', reg=ng, offset=ok_s)
-        fb.op('JFalse', cond=b.call('logic.faction.NeuralGrid.isEnabled', ng), offset=ok_s)
-        se = fb.reg(cx.t('ent.Entity'))
-        fb.op('Mov', dst=se, src=s)
-        z = b.call('ent.Entity.get_zone', se)
-        fb.op('JNull', reg=z, offset=ok_s)
-        cnt = b.call('logic.faction.NeuralGrid.getAdjacentNeuralNodeCount', ng, z)
-        inprog = b.call('logic.faction.NeuralGrid.getInProgressNeuralNodeNearby', ng, z)
-        tot = fb.reg(cx.t('i32'))
-        fb.op('Add', dst=tot, a=cnt, b=inprog)
-        i1 = b.const('i32', 1)
-        fb.op('JEq', a=tot, b=i1, offset=done)
-        fb.op('JSGt', a=tot, b=i1, offset=ok_s)
-        fb.op('JNotNull', reg=b.call('logic.faction.NeuralGrid.findFirstConnectableProxy', ng, z), offset=done)
-        fb.label(ok_s)
-    fcn = emit_res_net(fb, b, fac, RES_FUEL)
-    fb.op('JSLt', a=fcn, b=b.const('f64', VERNIUS_FCF_CRIT), offset=crit)
-    fb.op('JSLt', a=fcn, b=b.const('f64', VERNIUS_FCF_LOW), offset=low)
-    # Comfort window: avoid double-counting emit_fcf_bonus when fcc < 20 or fcn < fc_low
-    fb.op('JSLt', a=emit_res_prod(fb, b, fac, RES_FUEL), b=b.const('f64', VERNIUS_FC_GROSS_FLOOR), offset=done)
-    fb.op('JSLt', a=fcn, b=b.const('f64', fc_low), offset=done)
-    v_low = fc_low + VERNIUS_FC_ADD
-    v_need = fc_need + VERNIUS_FC_ADD
-    fb.op('JSGte', a=fcn, b=b.const('f64', v_need), offset=done)
-    fb.op('JSGte', a=fcn, b=b.const('f64', v_low), offset=hi)
-    # fc_low <= fcn < v_low: raise total bonus to fc_low_bonus
-    fb.op('JSGte', a=fcn, b=b.const('f64', fc_need), offset=mid)
-    # fc_low <= fcn < fc_need: emit_fcf_bonus added fc_bonus; top up the delta
-    fb.op('Add', dst=res, a=res, b=b.const('f64', fc_low_bonus - fc_bonus))
-    fb.op('JAlways', offset=done)
-    fb.label(crit)
+    fb.op('JSGte', a=free, b=b.const('f64', VERNIUS_FCF_LOW), offset=done)
+    fb.op('JSGte', a=free, b=b.const('f64', VERNIUS_FCF_CRIT), offset=low)
     fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_FCF_CRIT_BONUS))
     fb.op('JAlways', offset=done)
     fb.label(low)
     fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_FCF_LOW_BONUS))
-    fb.op('JAlways', offset=done)
-    fb.label(mid)
-    # fc_need <= fcn < v_low: emit_fcf_bonus added 0; add full fc_low_bonus
-    fb.op('Add', dst=res, a=res, b=b.const('f64', fc_low_bonus))
-    fb.op('JAlways', offset=done)
-    fb.label(hi)
-    # v_low <= fcn < v_need: emit_fcf_bonus added 0; add fc_bonus
-    fb.op('Add', dst=res, a=res, b=b.const('f64', fc_bonus))
     fb.label(done)
 
 

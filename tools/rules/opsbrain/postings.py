@@ -6,7 +6,7 @@ call sites yield here. Slot loss, capture, explicit transfers and human orders
 remain engine-owned.
 """
 from rules.common import B, FB
-from rules.opsbrain.slots import _assassination
+from rules.opsbrain.missions import _assassination
 from rules.vgate import gate_site
 
 

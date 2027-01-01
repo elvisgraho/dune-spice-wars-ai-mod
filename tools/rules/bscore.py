@@ -11,6 +11,7 @@ Execution order, NaN short-circuiting (preserving `wonder-steer` -> `main-rank`'
 fail-safe traps, `vgate` gating, and report keys stay 100% identical."""
 from aware import B
 from inject import FB
+from rules.econ_util import _call_nulls, _nan_f
 from rules.vgate import gate_site
 
 
@@ -27,6 +28,30 @@ def stage_fb(cx):
     res = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=res, src=4)
     return fb, b, res
+
+
+def _skip_busy_village(fb, b, cx, score):
+    """Mirror checkAnyAddUpgrade's pending gate after all steers have recorded their holds.
+
+    checkBuildings gets no second draw on ConstructionInProgress. Only villages have
+    a district-independent gate. The main base needs findBestDistrict after the draw.
+    """
+    guard = fb.try_()
+    s = b.cast(fb.get(0, 's'), 'ent.Structure')
+    fb.op('JNull', reg=s, offset='ready')
+    up = b.field(s, 'upgrades')
+    fb.op('JNull', reg=up, offset='ready')
+    pending = b.field(up, 'pending')
+    fb.op('JNull', reg=pending, offset='ready')
+    arr = b.cast(b.field(pending, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset='ready')
+    fb.op('JSLte', a=b.field(arr, 'length'), b=b.const('i32', 0), offset='ready')
+    fb.op('JFalse', cond=b.call('ent.Structure.isVillage', s), offset='ready')
+    multiple = _call_nulls(fb, cx, 'logic.Upgrades.allowMultipleUpgradeSlots', [up])
+    fb.op('JTrue', cond=multiple, offset='ready')
+    fb.op('Mov', dst=score, src=_nan_f(fb, b, cx))
+    fb.label('ready')
+    fb.end_try(guard)
 
 
 def build_bscore(cx, helpers, new_ids, stages):
@@ -52,6 +77,7 @@ def build_bscore(cx, helpers, new_ids, stages):
             if idx + 1 < len(stages) and not pass_nan:
                 fb.op('JSGte', a=res, b=floor, offset=f's{idx + 1}')
                 fb.op('JAlways', offset='ret')
+    _skip_busy_village(fb, b, cx, res)
     fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()
