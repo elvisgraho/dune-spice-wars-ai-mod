@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from rules.common import TRANSIENT, _global_map, _uid, game_rows
 from rules.econ_util import _call_nulls
 from rules.factions.harkonnen.economy import OFFICE
+from rules.factions.profiles import SPICE_ANY
 
 
 @dataclass(frozen=True)
@@ -383,11 +384,13 @@ def emit_map_centre(fb, b, cx, st, fail_lbl):
 
 def emit_zone_has_owned_spice(fb, b, cx, z, fac, yes_lbl, *, own_up=None, need_refinery=False):
     """Jump to `yes_lbl` if zone `z` (already owned by `fac`) or any owned neighbor zone has Spice.
-    When `need_refinery=True`, also requires `>= 1` `Refinery` on that Spice zone's village upgrades."""
+    For `SPICE_ANY` factions (`Fremen`, `Vernius`) when `need_refinery=False`, discovered neutral neighbor
+    Spice zones (`owner == null`) also count because `SpiceSilos_Trait_Fremen` buffs allied harvesters there.
+    When `need_refinery=True`, strictly requires `owner == fac` and `>= 1` `Refinery` on that Spice zone."""
     i32 = cx.t('i32')
     zi, i1 = b.const('i32', 0), b.const('i32', 1)
     u = _uid('bpsp')
-    nb_chk, lp, done = u + 'n', u + 'l', u + 'd'
+    nb_chk, lp, own_ok, done = u + 'n', u + 'l', u + 'o', u + 'd'
     fb.op('JNull', reg=z, offset=done)
     ref_k = fb.string('Refinery') if need_refinery else None
     if need_refinery:
@@ -399,6 +402,18 @@ def emit_zone_has_owned_spice(fb, b, cx, z, fac, yes_lbl, *, own_up=None, need_r
     fb.label(nb_chk)
     snb = b.field(z, 'neighbors')
     fb.op('JNull', reg=snb, offset=done)
+    is_sp_any = None
+    if not need_refinery:
+        sp_y, sp_d = u + 'sy', u + 'sd'
+        is_sp_any = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=is_sp_any, value=False)
+        fk = b.field(fac, 'kind')
+        fb.op('JNull', reg=fk, offset=sp_d)
+        emit_is_in_set(fb, b, fk, SPICE_ANY, sp_y)
+        fb.op('JAlways', offset=sp_d)
+        fb.label(sp_y)
+        fb.op('Bool', dst=is_sp_any, value=True)
+        fb.label(sp_d)
     sni = fb.reg(i32)
     fb.op('Mov', dst=sni, src=zi)
     b.loop_head(lp)
@@ -406,7 +421,15 @@ def emit_zone_has_owned_spice(fb, b, cx, z, fac, yes_lbl, *, own_up=None, need_r
     snz = b.cast(b.call('hl.types.ArrayObj.getDyn', snb, sni), 'ent.Zone')
     fb.op('Incr', dst=sni)
     fb.op('JNull', reg=snz, offset=lp)
-    fb.op('JNotEq', a=b.field(snz, 'owner'), b=fac, offset=lp)
+    sno = b.field(snz, 'owner')
+    if need_refinery:
+        fb.op('JNotEq', a=sno, b=fac, offset=lp)
+    else:
+        fb.op('JEq', a=sno, b=fac, offset=own_ok)
+        fb.op('JFalse', cond=is_sp_any, offset=lp)
+        fb.op('JNotNull', reg=sno, offset=lp)
+        fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', snz, fb.dyn(fac)), offset=lp)
+        fb.label(own_ok)
     if need_refinery:
         fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', snz), offset=lp)
         snv = b.call('ent.Zone.getVillage', snz)

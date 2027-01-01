@@ -7,14 +7,18 @@ NODAL_CONFLICT_PEN = 25.0  # `conn_adj >= 2` (`TooManyNeuralNodesNearby`): canno
 NODAL_DISCONN_PEN = 18.0   # `conn_adj == 0` with no DeepDesert proxy: disconnected (-50% production)
 NODAL_MIN_SCORE = 1.0      # Floor after penalty so high-value Spice/Special multipliers stay positive
 BRONSO_CHAIN_ADD = 18.0    # Extra Bronso bonus on valid single-neighbor chain extension (-20% Authority + Airfield)
+NEUTRAL_SPICE_UNLOCK_BONUS = 25.0  # Clean Nodal Network extension bordering an untapped neutral Spice zone
 
 
 def emit_vernius_annex_bonus(fb, b, cx, fac, z, sc):
     """Vernius Nodal Network valuation: reward clean tree extensions (`tot == 1` or DeepDesert proxy) with
-    `+NODAL_EXTEND_BONUS` (+`BRONSO_CHAIN_ADD` with Bronso), and penalize `TooManyNeuralNodesNearby` (`tot >= 2`,
+    `+NODAL_EXTEND_BONUS` (+`BRONSO_CHAIN_ADD` with Bronso, +`NEUTRAL_SPICE_UNLOCK_BONUS` when bordering an
+    untapped discovered neutral Spice zone), and penalize `TooManyNeuralNodesNearby` (`tot >= 2`,
     `-NODAL_CONFLICT_PEN`) and disconnected zones (`tot == 0` without proxy, `-NODAL_DISCONN_PEN`)."""
     u = _uid('vnd')
-    done, ext, brn, disc, conf, clmp = u + 'd', u + 'e', u + 'b', u + 'z', u + 'c', u + 'm'
+    done, ext, brn, sp_chk, sp_lp, disc, conf, clmp = (
+        u + 'd', u + 'e', u + 'b', u + 's', u + 'l', u + 'z', u + 'c', u + 'm',
+    )
     is_faction(fb, b, cx, fac, 'Vernius', done)
     fb.op('JNull', reg=z, offset=done)
     ng = b.call('ent.Faction.get_neuralGrid', fac)
@@ -31,12 +35,30 @@ def emit_vernius_annex_bonus(fb, b, cx, fac, z, sc):
     proxy = b.call('logic.faction.NeuralGrid.findFirstConnectableProxy', ng, z)
     fb.op('JNull', reg=proxy, offset=disc)
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', NODAL_EXTEND_BONUS))
-    fb.op('JAlways', offset=done)
+    fb.op('JAlways', offset=sp_chk)
     fb.label(ext)
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', NODAL_EXTEND_BONUS))
-    jump_unless_councillor(fb, b, cx, fac, 'bronso', done)
+    jump_unless_councillor(fb, b, cx, fac, 'bronso', sp_chk)
     fb.label(brn)
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', BRONSO_CHAIN_ADD))
+    # Clean non-Spice extension bordering an untapped discovered neutral Spice zone: unlocks free harvesting
+    fb.label(sp_chk)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset=done)
+    nb = b.field(z, 'neighbors')
+    fb.op('JNull', reg=nb, offset=done)
+    idx = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=idx, src=b.const('i32', 0))
+    b.loop_head(sp_lp)
+    fb.op('JSGte', a=idx, b=b.field(nb, 'length'), offset=done)
+    nz = b.cast(b.call('hl.types.ArrayObj.getDyn', nb, idx), 'ent.Zone')
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=nz, offset=sp_lp)
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', nz, fb.dyn(fac)), offset=sp_lp)
+    fb.op('JNotNull', reg=b.field(nz, 'owner'), offset=sp_lp)
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', nz), offset=sp_lp)
+    fb.op('JTrue', cond=b.call('ent.Zone.isOnNeuralGrid', nz), offset=sp_lp)
+    fb.op('JTrue', cond=b.call('logic.faction.NeuralGrid.hasConnectedZoneNearby', ng, nz), offset=sp_lp)
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', NEUTRAL_SPICE_UNLOCK_BONUS))
     fb.op('JAlways', offset=done)
     fb.label(disc)
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', NODAL_DISCONN_PEN))

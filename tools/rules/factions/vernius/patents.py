@@ -5,11 +5,12 @@ only (vanilla Vernius via `vgate` and non-Vernius factions pass straight through
 - Vanilla shuffles all researched developments randomly and picks the first legal target for both
   `PatentDev` and `BlackoutDev`, frequently obfuscating `WaterSellersContacts` ("Valuable Trinkets")
   or Vernius's own core techs (since `implInlineBlackoutDev` disables the tech for Vernius too!).
-- `PatentDev` (600 Solari, 5k Hegemony): requires Solari >= 1,400 so economy/army are never starved,
-  uses competitive mod cap `PATENT_MAX = 50` (not Medium-difficulty `AI_PatentDev_Amount`), and
-  prioritizes high-demand universal techs (`WaterSellersContacts` is #1, followed by CHOAM
-  Integration, FuelCell/Energy, Knowledge/Expansion, and Vernius-origin core slots), falling back
-  deterministically to any other eligible researched tech.
+- `PatentDev` (600 Solari, 5k Hegemony): requires Solari >= 950 with positive net Solari income
+  (`getCachedResNetProd(SOLARI) > 0`), or Solari >= 1,300 unconditionally, so economy/army are
+  never starved while catching early patent windows; uses competitive mod cap `PATENT_MAX = 50`
+  (not Medium-difficulty `AI_PatentDev_Amount`), and prioritizes high-demand universal techs
+  (`WaterSellersContacts` is #1, followed by CHOAM Integration, FuelCell/Energy, Knowledge/Expansion,
+  and Vernius-origin core slots), falling back deterministically to any other eligible researched tech.
 - `BlackoutDev` (20 Standing, 10k Hegemony, 1 use): requires Standing >= 220, caps uses at
   `min(BLACKOUT_MAX_USES, Const.getMapValue(AI_BlackoutDev_Amount_ByMap, mapSize))` (ignoring
   Medium-difficulty `AI_BlackoutDev_Amount = 0` while still respecting 0-blackout Conquest maps).
@@ -22,7 +23,8 @@ from rules.common import (
 from rules.factions.common import is_faction
 from rules.vgate import gate_site, vanilla_gate
 
-PATENT_MIN_SOLARI = 1400.0
+PATENT_MIN_SOLARI = 950.0
+PATENT_UNCOND_SOLARI = 1300.0
 PATENT_MAX = 50
 BLACKOUT_MIN_STANDING = 220.0
 BLACKOUT_MAX_USES = 1
@@ -233,6 +235,11 @@ def build_vernius_patents(cx, helpers, new_ids):
     fb.label(pat_cnt_ok)
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
     fb.op('JSLt', a=sol, b=b.const('f64', PATENT_MIN_SOLARI), offset='blackout')
+    pat_sol_ok = _uid('vpso')
+    fb.op('JSGte', a=sol, b=b.const('f64', PATENT_UNCOND_SOLARI), offset=pat_sol_ok)
+    sol_net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLte', a=sol_net, b=b.const('f64', 0.0), offset='blackout')
+    fb.label(pat_sol_ok)
     pat_ab = _emit_can_use_ability(fb, b, cx, abilities, by_id, 'PatentDev', dev_target, 'blackout')
 
     # Priority list first (WaterSellersContacts is #1)

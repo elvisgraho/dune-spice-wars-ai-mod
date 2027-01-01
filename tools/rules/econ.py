@@ -15,8 +15,9 @@ from rules.building_policy import (
 )
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
 from rules.authbuild import auth_kinds
+from rules.factions.common import is_faction
 from rules.factions.harkonnen.economy import OFFICE, check_office_budget, score_office
-from rules.factions.vernius.economy import emit_vernius_fcf_bonus
+from rules.factions.vernius.economy import emit_vernius_fcf_bonus, emit_vernius_kn_value
 from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
@@ -160,6 +161,8 @@ def _res_value(fb, b, cx, fac, ri, dst, bank=None):
     bank = bank0 if bank is None else bank
     need = fb.reg(cx.t('f64'))
     u = _uid('rv')
+    if rid == 'Knowledge':
+        emit_vernius_kn_value(fb, b, cx, fac, ri, base, dst, u + 'vd')
     emit_need(fb, b, cx, fac, ri, rid, target, bank, RES_SOFT.get(rid), BANK_W, need)   # rules/need.py
     clamp_res_need(fb, b, cx, need, bank)   # guard +Inf/NaN at bank==0 & stock<0 (rules/quirks.py)
     fb.op('Add', dst=dst, a=need, b=b.const('f64', 1))
@@ -169,12 +172,17 @@ def _res_value(fb, b, cx, fac, ri, dst, bank=None):
     fb.op('Mul', dst=dst, a=dst, b=b.const('f64', base))
     if rid in RES_GATE:
         if rid == 'FuelCell':
+            is_faction(fb, b, cx, fac, 'Vernius', u + 'nf')
+            fb.op('JAlways', offset=u + 'g')
+            fb.label(u + 'nf')
             emit_fc_needed(fb, b, cx, fac, u + 'g')
         else:
             fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, RES_GATE[rid]), fb.dyn(fac)),
                   offset=u + 'g')
         fb.op('Mov', dst=dst, src=b.const('f64', 0))
         fb.label(u + 'g')
+    if rid == 'Knowledge':
+        fb.label(u + 'vd')
 
 
 def swap_kinds():
@@ -588,6 +596,9 @@ def build_econ_score(cx, helpers, new_ids):
         if rids and rids <= set(RES_GATE):  # only gated outputs, gate closed: vanilla's score unchanged
             if rids == {'FuelCell'}:
                 gu = _uid('rg')
+                is_faction(fb, b, cx, 1, 'Vernius', gu + 'n')
+                fb.op('JAlways', offset=gu)
+                fb.label(gu + 'n')
                 emit_fc_needed(fb, b, cx, 1, gu)
                 fb.op('JAlways', offset='end')
                 fb.label(gu)
@@ -724,9 +735,9 @@ def build_econ_score(cx, helpers, new_ids):
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
-        if bid == 'FuelCellFactory':  # dfuel or SGB verified above: early/gross FC & free FC boost (rules/quirks.py)
+        if bid == 'FuelCellFactory':  # dfuel, Vernius, or SGB verified above: early/gross FC & free FC boost
             emit_fcf_bonus(fb, b, cx, 1, res, t, FC_LOW, FC_LOW_BONUS, FC_NEED, FC_BONUS)
-            emit_vernius_fcf_bonus(fb, b, cx, 1, res, FC_LOW, FC_LOW_BONUS, FC_NEED, FC_BONUS)
+            emit_vernius_fcf_bonus(fb, b, cx, 1, res, FC_LOW, FC_LOW_BONUS, FC_NEED, FC_BONUS, s=s)
         if bid == 'DataCenter':  # early/mid Intel floor (DC_FLOOR_BONUS) + standard low-Intel boost (DC_BONUS)
             du_ = _uid('dcf')
             fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER)),

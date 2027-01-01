@@ -411,49 +411,49 @@ weak early, machines late).
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Suboid Soldier | 60 | 10 | 10 | 15 |
+| Suboid Soldier | 60 | 5 | 10 | 15 |
 | Fighting Mek | 20 | 30 | 25 | 35 |
 | Railgun Drone | 0 | 20 | 25 | 15 |
 | Resonance Drone | 10 | 15 | 15 | 15 |
 | Fight-Engineer | 10 | 25 | 20 | 20 |
 | Spirit | 0 | 0 | 0 | 0 |
-| Folder Relay | 0 | 0 | 5 | 0 |
+| Folder Relay | 0 | 5 | 5 | 0 |
 
 #### Style Ghost wing (25)
 Camouflaged Spirits screen a rail line; Resonance and Folder Relay carry the assault.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Suboid Soldier | 60 | 10 | 10 | 15 |
+| Suboid Soldier | 60 | 5 | 10 | 15 |
 | Fighting Mek | 20 | 25 | 20 | 30 |
 | Railgun Drone | 0 | 25 | 25 | 20 |
 | Resonance Drone | 10 | 10 | 10 | 15 |
 | Fight-Engineer | 10 | 15 | 15 | 15 |
 | Spirit | 0 | 15 | 15 | 5 |
-| Folder Relay | 0 | 0 | 5 | 0 |
+| Folder Relay | 0 | 5 | 5 | 0 |
 
 #### Style Resonance Siege (20)
 Heavy Resonance Drones shred armor and clusters behind a Mek front line, Railgun focus-fire, and Fight-Engineers.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Suboid Soldier | 50 | 5 | 5 | 10 |
+| Suboid Soldier | 50 | 0 | 5 | 10 |
 | Fighting Mek | 20 | 20 | 15 | 25 |
 | Railgun Drone | 0 | 25 | 25 | 15 |
 | Resonance Drone | 20 | 30 | 30 | 30 |
 | Fight-Engineer | 10 | 20 | 20 | 20 |
 | Spirit | 0 | 0 | 0 | 0 |
-| Folder Relay | 0 | 0 | 5 | 0 |
+| Folder Relay | 0 | 5 | 5 | 0 |
 
 #### Style Suboid Wave (20)
 Early Suboid Soldier swarm floods the board while Meks, Railgun Drones, and Fight-Engineers anchor late fights.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Suboid Soldier | 75 | 35 | 25 | 40 |
-| Fighting Mek | 15 | 25 | 25 | 25 |
-| Railgun Drone | 0 | 20 | 25 | 15 |
+| Suboid Soldier | 75 | 25 | 25 | 25 |
+| Fighting Mek | 15 | 30 | 25 | 30 |
+| Railgun Drone | 0 | 25 | 25 | 20 |
 | Resonance Drone | 0 | 5 | 10 | 5 |
-| Fight-Engineer | 10 | 15 | 15 | 15 |
+| Fight-Engineer | 10 | 15 | 15 | 20 |
 | Spirit | 0 | 0 | 0 | 0 |
 | Folder Relay | 0 | 0 | 0 | 0 |
