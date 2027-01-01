@@ -503,6 +503,11 @@ proposing an action; it cannot grant permission to move another mission's army.
     or two working Economy or Statecraft buildings with direct production.
     Duplicate producers qualify. Pending offices count against the two-office
     limit. Buildings still under construction cannot qualify the site.
+  - **Ecaz sanctuaries and village traits.** Score buildings using the village's
+    active `Village_TraitStack_Flat` bonus plus the original application. This
+    counts overlapping sanctuary bonuses. The same calculation includes
+    Imperial Administration, Heir of Arrakis and active Investment Offices.
+    Pending offices still count toward placement limits.
   - **Vernius construction.** When the draw picks ordinary production, check for
     a Neural Node in the same village's remaining candidates. Connect first only
     with an open slot and engine approval to start immediately. Preserve water,
@@ -604,12 +609,19 @@ proposing an action; it cannot grant permission to move another mission's army.
     For Empirical Data, count visible fighters in their actual regions. Try the
     largest eligible engagement with at least six fighters first. If the engine
     refuses, try the next region once, in descending order of fighter count.
+  - **Fremen distractions.** Awaken the People targets a reconned village of
+    the siege opponent at least two regions away. Exclude our own sieges and
+    occupations, existing rebellions and jammed regions. Try the nearest
+    eligible village first and skip rejected targets for the rest of the pass.
   - [Smugglers extraction](../tools/rules/factions/smugglers/operations.py) assesses the battle
     at the fight or siege target and the rescue at the region's village. Count nearby owned
     ground combat troops in the siege zone or fighting in the field. Check the walk to the
     circle edge at current speed. Once open, recheck the village effect and time left.
     An accepted Move can replace Resupply after path planning. The idle walk home yields
     inside the circle, on a viable approach or briefly while a new Move gets its path.
+    For stranded troops, compare discovered sites by the combat power that can
+    reach each circle. On equal power prefer the shorter maximum distance.
+    A refusal lets the next eligible site compete in the same pass.
   - *Affordability, reserves and sweep (`opsbrain/buying.py`, `ops.py`):* drop candidates exceeding
     stock after reserves (kit, Atreides `CF_INTEL` 500 posted to trade pool, assassination). Kit ops
     and loadout ops >= `OPS_KEEP_INTEL` (200) survive the 15-day sweep.

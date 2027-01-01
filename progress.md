@@ -59,6 +59,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Fremen, Smugglers and Ecaz (offline only, `fremen-distraction-87`,
+  `smuggler-rescue-88`, `village-traits-89`).** Compare Awaken the People
+  `hops` and `attempt` against concurrent Liberate orders. For stranded
+  extractions compare `U`, `n`, `far` and `attempt` to actual survivors.
+  The archived casts at Haynih and Ya-mah omit alternate sites. The recent
+  sample lacks Ecaz. Check overlapping sanctuaries and compare two active
+  Investment Offices to one active and one pending. Watch for costly
+  construction delays and check operation tick time after refusals.
 - **House decisions (offline only, `atreides-ceasefire-84`, `corrino-producers-85`,
   `feyd-capacity-86`).** Compare `opcfb` and `opcast` during simultaneous base
   and village threats. Check whether Corrino still rewards working duplicate

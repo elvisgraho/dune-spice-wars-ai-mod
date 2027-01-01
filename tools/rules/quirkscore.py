@@ -10,6 +10,8 @@ from rules.building_policy import (
     HARDWORK_KINDS, SCHOLARLY_KINDS, WATER_BLD_KINDS, emit_is_village_struct,
 )
 from rules.common import *  # noqa: F401,F403
+from rules.econ_util import _call_nulls
+from rules.thresholds import _attr_index
 from rules.factions.common import is_faction
 from rules.factions.corrino.economy import (
     emit_cor_consolidation, emit_cor_double_stack, emit_prop_office,
@@ -54,7 +56,8 @@ RF_SHIELDWALL = 1 << 2
 RF_SANDFALL = 1 << 3
 RF_CRESCENT = 1 << 4
 
-# Steering weights (all quirk weights scale by actual `stacks` computed from village traits + InvestmentOffices)
+# Read the combined bonus on the village, including each adjacent Ecaz sanctuary.
+VILLAGE_STACK_ATB = _attr_index('Village_TraitStack_Flat')
 DOM_FLOOR = 12.0          # minimum per-stack steering for Merchants / DataBrokers / Plunderers / DesertMiners
 DOM_SOL_BASE = 10.0       # added to 3 * rv_sol (maxed with DOM_FLOOR) so quirk villages beat generic fillers
 DOM_PC_BASE = 9.0         # added to rv_pc (maxed with DOM_FLOOR) for DesertMiners
@@ -369,15 +372,13 @@ def get_quirk_score_helper(cx, helpers, new_ids):
     icnt = fb.reg(i32)
     fb.op('Call3', dst=icnt, fun=gkc.findex.value, arg0=up, arg1=fb.string('InvestmentOffice'), arg2=nref)
 
-    # Accurate universal `stacks` from actual village traits + InvestmentOffice count, plus region/tax `rflags`
+    # A presence check loses overlapping sanctuaries and Imperial bases. getKindCount
+    # includes unfinished offices, so use it only for placement and duplicate limits.
+    extra = _call_nulls(fb, cx, 'ent.Object.getAtbVal', [s, b.const('i32', VILLAGE_STACK_ATB)])
     stacks = fb.reg(f64)
+    fb.op('Add', dst=stacks, a=b.const('f64', 1), b=extra)
     rflags = fb.reg(i32)
-    fb.op('Mov', dst=stacks, src=b.const('f64', 1))
     fb.op('Mov', dst=rflags, src=zi)
-    fb.op('JSLte', a=icnt, b=zi, offset='st_tr')
-    fb.op('ToSFloat', dst=tmp_f, src=icnt)
-    fb.op('Add', dst=stacks, a=stacks, b=tmp_f)
-    fb.label('st_tr')
     hf = cx.fn('logic.TraitsManager.has')
     ha = [a.value for a in cx.code.types[hf.type.value].definition.args]
     tm_nulls = []
@@ -387,14 +388,6 @@ def get_quirk_score_helper(cx, helpers, new_ids):
         tm_nulls.append(nr_)
     stm = b.call('ent.Object.get_traits', s)
     fb.op('JNull', reg=stm, offset='z_tr')
-    for st_nm, st_add in (('TImperialAdministration_Neighbour', 1), ('Ecaz_Sanctuary_Neighbors', 1),
-                          ('THeirOfArrakis_Village', 2)):
-        hit_s, skp_s = _uid('sth'), _uid('sts')
-        _emit_has_trait_fast(fb, cx, stm, hf, tm_nulls, tmp_b, st_nm, hit_s)
-        fb.op('JAlways', offset=skp_s)
-        fb.label(hit_s)
-        fb.op('Add', dst=stacks, a=stacks, b=b.const('f64', st_add))
-        fb.label(skp_s)
     _emit_has_trait_fast(fb, cx, stm, hf, tm_nulls, tmp_b, 'TImperialTaxes', 'hit_itax')
     fb.op('JAlways', offset='z_tr')
     fb.label('hit_itax')

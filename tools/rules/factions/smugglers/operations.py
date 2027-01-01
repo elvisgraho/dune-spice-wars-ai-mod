@@ -4,7 +4,7 @@ from rules.commands import _move_to, _moving_to_point, _order_change, _take_army
 from rules.common import (
     ACTION, ATTR_NOFIGHT, ATTR_OPBLOCK, CANCEL, ENGAGE_R, OPS_EXTRACT_B, OPS_EXTRACT_HP, OPS_EXTRACT_LAND,
     OPS_EXTRACT_MIN, OPS_EXTRACT_N, P_HEAL, RALLY_MIN_H, RESUPPLY, RETREAT, SD_EMERG, _age, _army_loop, _fac_map,
-    _global_map, _has_trait, _log_ev, _my_armies, _ratio, _slost_set, _throttle, _uid,
+    _global_map, _has_trait, _log_ev, _my_armies, _new_array, _ratio, _slost_set, _throttle, _uid,
 )
 from rules.tasks import _release_owner
 
@@ -42,6 +42,7 @@ def _extractable(fb, b, cx, fac, army, village, radius, skip, *, remaining=None,
     fb.op('Add', dst=reach, a=reach, b=b.const('f64', EXTRACT_R))
     fb.op('JSGte', a=dist, b=reach, offset=skip)
     fb.label(done)
+    return dist
 
 
 def _rescue_power(ops, units, village, pw, miss, *, siege_zone=None):
@@ -312,11 +313,13 @@ def siege_jam_ceasefire(ops, lst, zone, target, miss, cast):
 def stranded_extract(ops, lst, state, pw, land, casted):
     """Cast an already-held Extraction Network (MSmugglingOperation) on a non-owned village >= EXN_STRAND_LAND from
     our land when our non-flying armies within EXN_STRAND_R are doomed by supply or include a low-HP Hero.
-    `open_extraction_circle` then automatically walks them into radius EXTRACT_R."""
+    Prefer the village that can rescue the most combat power, breaking ties by
+    the shortest walk for the farthest troop. Retry other sites on refusal."""
     fb, b, cx, fac = ops.fb, ops.b, ops.cx, ops.fac
     u = _uid('sexn')
     g = fb.try_()
     mx = ops.held(lst, 'MSmugglingOperation', u + 'e')
+    ops.active('MSmugglingOperation', u + 'e')
     vils = b.field(state, 'villages')
     fb.op('JNull', reg=vils, offset=u + 'e')
     my_a, my_l = _my_armies(fb, b, fac, u + 'e')
@@ -325,24 +328,35 @@ def stranded_extract(ops, lst, state, pw, land, casted):
     has_hero, is_hero = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     ve, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     vlen = b.field(vils, 'length')
+    tried = _new_array(fb, b, cx)
+    attempt = b.var_i32()
+    b.loop_head(u + 'pick')
+    best = b.var_null('ent.Entity')
+    best_cnt = b.var_i32()
+    best_power, best_dist, farthest = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=best_power, src=b.const('f64', 0))
+    fb.op('Mov', dst=best_dist, src=b.const('f64', EXN_STRAND_R))
     fb.op('Mov', dst=vi, src=b.const('i32', 0))
     b.loop_head(u + 'v')
-    fb.op('JSGte', a=vi, b=vlen, offset=u + 'e')
+    fb.op('JSGte', a=vi, b=vlen, offset=u + 'use')
     v = b.as_a(b.call('hl.types.ArrayObj.getDyn', vils, vi), 'ent.Structure', u + 'vn')
     fb.op('Incr', dst=vi)
     fb.op('Mov', dst=ve, src=v)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', ve), offset=u + 'v')
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset=u + 'v')
     vz = b.call('ent.Entity.get_zone', ve)
     fb.op('JNull', reg=vz, offset=u + 'v')
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', vz, fb.dyn(fac)), offset=u + 'v')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset=u + 'v')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', tried, fb.dyn(ve)), offset=u + 'v')
     ops.attr(vz, ATTR_OPBLOCK, u + 'v')
     fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=ve)
     fb.op('JSLt', a=d, b=b.const('f64', EXN_STRAND_LAND), offset=u + 'v')
     fb.op('Mov', dst=total, src=b.const('f64', 0))
+    fb.op('Mov', dst=farthest, src=b.const('f64', 0))
     fb.op('Mov', dst=cnt, src=b.const('i32', 0))
     fb.op('Bool', dst=has_hero, value=False)
     a = _army_loop(fb, b, my_a, my_l, ai, u + 'a', u + 'ad')
-    _extractable(fb, b, cx, fac, a, ve, EXN_STRAND_R, u + 'a')
+    distance = _extractable(fb, b, cx, fac, a, ve, EXN_STRAND_R, u + 'a')
     fb.op('Mov', dst=is_hero, src=b.call('ent.Unit.isHero', a))
     fb.op('JFalse', cond=is_hero, offset=u + 'sup')
     fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, EXN_STRAND_HERO_HP), offset=u + 'take')
@@ -362,20 +376,39 @@ def stranded_extract(ops, lst, state, pw, land, casted):
     fb.op('JSLte', a=p, b=b.const('f64', 0), offset=u + 'a')
     fb.op('Incr', dst=cnt)
     fb.op('Add', dst=total, a=total, b=p)
+    fb.op('JSLte', a=distance, b=farthest, offset=u + 'hero')
+    fb.op('Mov', dst=farthest, src=distance)
+    fb.label(u + 'hero')
     fb.op('JFalse', cond=is_hero, offset=u + 'a')
     fb.op('Bool', dst=has_hero, value=True)
     fb.op('JAlways', offset=u + 'a')
     fb.label(u + 'ad')
     fb.op('JSLt', a=total, b=b.const('f64', OPS_EXTRACT_MIN), offset=u + 'v')
-    fb.op('JTrue', cond=has_hero, offset=u + 'cast')
+    fb.op('JTrue', cond=has_hero, offset=u + 'compare')
     fb.op('JSLt', a=cnt, b=b.const('i32', OPS_EXTRACT_N), offset=u + 'v')
-    fb.label(u + 'cast')
-    ops.cast('MSmugglingOperation', mx, 'strand', u + 'v', zone=vz, extra=[('s', ve), ('U', total), ('n', cnt)])
-    _exn_open(ops, ve)
-    fb.op('Bool', dst=casted, value=True)
-    fb.op('JAlways', offset=u + 'e')
+    fb.label(u + 'compare')
+    fb.op('JSLt', a=total, b=best_power, offset=u + 'v')
+    fb.op('JSGt', a=total, b=best_power, offset=u + 'better')
+    fb.op('JSGte', a=farthest, b=best_dist, offset=u + 'v')
+    fb.label(u + 'better')
+    fb.op('Mov', dst=best, src=ve)
+    fb.op('Mov', dst=best_cnt, src=cnt)
+    fb.op('Mov', dst=best_power, src=total)
+    fb.op('Mov', dst=best_dist, src=farthest)
+    fb.op('JAlways', offset=u + 'v')
     fb.label(u + 'vn')
     fb.op('Incr', dst=vi)
     fb.op('JAlways', offset=u + 'v')
+    fb.label(u + 'use')
+    fb.op('JNull', reg=best, offset=u + 'e')
+    b.call('hl.types.ArrayObj.push', tried, fb.dyn(best))
+    fb.op('Incr', dst=attempt)
+    best_zone = b.call('ent.Entity.get_zone', best)
+    fb.op('JNull', reg=best_zone, offset=u + 'pick')
+    ops.cast('MSmugglingOperation', mx, 'strand', u + 'pick', zone=best_zone,
+             extra=[('s', best), ('U', best_power), ('n', fb.dyn(best_cnt)), ('far', best_dist),
+                    ('attempt', fb.dyn(attempt))])
+    _exn_open(ops, best)
+    fb.op('Bool', dst=casted, value=True)
     fb.label(u + 'e')
     fb.end_try(g)
