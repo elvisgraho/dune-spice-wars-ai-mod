@@ -34,9 +34,11 @@ from rules import bkstate as bks
 from rules.joint import joint_clear, joint_post, JCN
 from rules.intel import _rec_get, _rec_of, _seen_map
 from rules.bkcamp.shared import _arrive_gate
-from rules.bkcamp.vstrike import vs_yield
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE, _can_pay
-from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready, emit_strat_emerg_caps  # noqa: F401  raid.py imports some via strat
+from rules.pressready import (
+    _camp_holds, _press_reach, _launch_ready, _army_ready, emit_strat_emerg_caps, emit_vs_yield_active,  # noqa: F401
+)
+from rules.pillagecost import build_raid_muster_free
 from rules.siegeforecast import SIEGE_WINDOW_CAP
 from rules.earlybully import emit_bully_strat_gveto, emit_bully_strat_rank, emit_bully_strat_soft
 from rules.stratframe import emit_camp_stalled, emit_is_vtarget
@@ -58,7 +60,7 @@ def _press_why(fb, b, cx, fac, why):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'prw'), fb.dyn(fac), fb.dyn(fb.string(why)))
 
 
-def _press_force(fb, b, cx, helpers, fac, ve, orders, my_armies, mlen, raidable, land):
+def _press_force(fb, b, cx, helpers, fac, ve, orders, my_armies, mlen, raidable, land, mfree=None):
     """Array of the armies the press keep counts for us at village ve, in full wherever they stand (the forecast's
     `units` path): the armies of our Military orders on ve, plus the spare armies the selection counted (raidable, not
     fighting, within PRESS_R, BK_PRESS_R for the base-kill leader's village). One definition for the pick and the
@@ -94,7 +96,7 @@ def _press_force(fb, b, cx, helpers, fac, ve, orders, my_armies, mlen, raidable,
     y = _army_loop(fb, b, my_armies, mlen, j, u + 'a', u + 'ad')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset=u + 'a')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, ve), b=prr, offset=u + 'a')
-    _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, u + 'a')
+    _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, u + 'a', mfree=mfree)
     b.call('hl.types.ArrayObj.push', arr, fb.dyn(y))
     fb.op('JAlways', offset=u + 'a')
     fb.label(u + 'ad')
@@ -165,6 +167,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     villages = b.field(state, 'villages')
     fb.op('JNull', reg=villages, offset='end')
     vn = b.field(villages, 'length')
+    strat_mfree = build_raid_muster_free(cx, pw)
     my_armies, mlen = _my_armies(fb, b, fac, 'end')
     spv, spf, spa, spm, spt = (_global_map(fb, b, cx, n) for n in ('spv', 'spf', 'spa', 'spm', 'spt'))
     sfail = _fac_map(fb, b, cx, 'sfail', fac)  # per-faction failure cooldown (isolated across factions)
@@ -458,12 +461,12 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=kt, src=b.const('f64', REACT_R // CONTEST_SPD))
     fb.label('kfull')
     kfc = fb.reg(cx.t('f64'))
-    kfu = _press_force(fb, b, cx, helpers, fac, ve, orders, my_armies, mlen, raidable, land)
+    kfu = _press_force(fb, b, cx, helpers, fac, ve, orders, my_armies, mlen, raidable, land, mfree=strat_mfree)
     fb.op('CallN', dst=kfc, fun=helpers['forecast'], args=[fac, ve, kt, t_true, kfu])
     _fc_sides(fb, b, cx, fac, reach, hold, 'pressing')
     fb.op('Call3', dst=hn, fun=neutral, arg0=fac, arg1=ve, arg2=local)
     fb.op('Add', dst=hold, a=hold, b=hn)
-    vs_yield(fb, b, cx, fac, t, po, ve, 'drop', hold=kocc, why=why, own=reach, their=hold)  # released to the strike's V unless our own armies there are sure (vstrike.py)
+    emit_vs_yield_active(fb, b, cx, fac, t, po, ve, 'drop', hold=kocc, why=why, own=reach, their=hold)  # yield only while vstrike has an active pack
     # joint press: what we hold there goes on offer to the other members; theirs pressing the same village counts here
     joint_post(fb, b, cx, fac, ve, reach, t)
     fb.op('Call3', dst=jq, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=t_true)
@@ -801,7 +804,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JFalse', cond=bkp, offset='kar_n')
     fb.op('Incr', dst=kar)
     fb.label('kar_n')
-    _army_ready(fb, b, cx, helpers, y, ve, psd, orders, raidable, 'rc', 'kas', 'kah')
+    _army_ready(fb, b, cx, helpers, y, ve, psd, orders, raidable, 'rc', 'kas', 'kah', mfree=strat_mfree)
     fb.op('JFalse', cond=bkp, offset='kay_n')
     fb.op('Incr', dst=kay)
     fb.label('kay_n')
@@ -882,7 +885,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.label('kn_nb')
     fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', ve))
     fb.op('Mul', dst=q, a=m, b=tf)
-    vs_yield(fb, b, cx, fac, t, vo, ve, 'v', own=q, their=h, gate=bkp)  # a strike member presses only V, unless its own power alone is sure (bkcamp/vstrike.py)
+    emit_vs_yield_active(fb, b, cx, fac, t, vo, ve, 'v', own=q, their=h, gate=bkp)  # yield only while vstrike has an active pack
     # joint press (rules/joint.py): a leader village's power in reach goes on offer to the other plan members, and theirs
     # (pressing nothing or this village, fresh) counts here: the softness no longer rests on one member's armies
     fb.op('Mov', dst=jq, src=zero)

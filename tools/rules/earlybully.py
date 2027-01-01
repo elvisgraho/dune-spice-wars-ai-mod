@@ -23,7 +23,7 @@ from rules.commands import (
 from rules.factions.common import jump_if_councillor
 from rules.factions.hooks import emit_is_in_factions
 from rules.factions.profiles import EARLY_BULLY_FACS
-from rules.pairs import ST_PARTNER, _pair_map
+from rules.pairs import ST_PARTNER, _bought_hold, _pair_map, _reasons
 from rules.solcarry import solari_carry
 from rules.state_registry import BULLY_HOT, BULLY_STALE, BULLY_TGT  # noqa: F401
 from rules.vgate import vanilla_gate
@@ -32,6 +32,7 @@ BULLY_T = 10            # s: target-selector tick interval per modded faction
 BULLY_STALE_T = 120.0   # s: incumbent kept while waiting for next exposed attackable village
 BULLY_HOT_GRACE = 90.0  # s: grace window for incumbent `bltg` when `hot_cnt == 2` so `frontcap` truces the other rival
 BULLY_HYST = 0.85       # incumbent power hysteresis factor (keeps until fpow(E) > mp / (pow_ratio * 0.85))
+BULLY_PEACE_RATIO = 1.05  # min power advantage (mp >= ep * 1.05) to select a peaceful neighbor for early war
 BULLY_LOG_T = 30        # s: `ebully` log throttle per faction
 BULLY_PRESS = 1.35      # relaxed softness bar in `strat.py` for `vo == bltg[fac]`
 BULLY_GVETO_SOFT = 1.5  # local softness threshold bypassing global `gveto` in `strat.py`
@@ -136,12 +137,13 @@ def emit_bully_raid_rank(fb, b, cx, fac, vo, eff):
 
 
 def emit_bully_raid_skip(fb, b, cx, fac, vo, skip_lbl):
-    """In `raidlaunch.py`: skip neutral (`vo == null`) Pillage targets while `bltg[fac]` is active
-    and not under `own_base_siege` so idle early armies attack `bltg` instead of neutral villages."""
+    """In `raidlaunch.py`: skip neutral (`vo == null`) Pillage targets while `bltg[fac]` is active,
+    at war with `fac`, and not under `own_base_siege` so idle early armies attack `bltg` instead of neutral villages."""
     u = _uid('brs')
     fb.op('JNotNull', reg=vo, offset=u + 'd')
     blt = emit_bully_tgt(fb, b, cx, fac)
     fb.op('JNull', reg=blt, offset=u + 'd')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, blt), offset=u + 'd')
     bks.own_base_siege(fb, b, cx, fac, u + 'd')
     fb.op('JAlways', offset=skip_lbl)
     fb.label(u + 'd')
@@ -411,6 +413,10 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
 
     # ---- 100% FoW-Safe Neighbor Scan (rank: at-war > min d_land > lowest visible fpow)
     dmz_m = _pair_map(fb, b, cx, 'dmz', fac)
+    dmzn_m = _pair_map(fb, b, cx, 'dmzn', fac)
+    pbk_m = _pair_map(fb, b, cx, 'pbk', fac)
+    dm = b.field(st, 'diplomacy')
+    succ_i = b.const('i32', _reasons(cx).index('Success'))
     best_e = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=best_e)
     best_bv = fb.reg(cx.t('ent.Entity'))
@@ -421,15 +427,43 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     best_d, best_ep, ep, req, min_d, min_ad, st_age = (fb.reg(f64) for _ in range(7))
     fb.op('Mov', dst=best_d, src=big)
     fb.op('Mov', dst=best_ep, src=big)
-    stc, dmz_n = fb.reg(i32), fb.reg(i32)
+    stc, dmz_n, cki, dmzn_n = (fb.reg(i32) for _ in range(4))
     fb.op('Mov', dst=fi, src=zi)
     b.loop_head('ef')
     fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset='ef_done')
     e = b.as_a(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction', 'ef_nx')
     fb.op('JEq', a=e, b=fac, offset='ef_nx')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', e), offset='ef_nx')
-    # Skip truced rivals (`State.areAtPeace` == Truce; `canBeAttacked` can still return true during a Truce)
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', st, fac, e), offset='ef_nx')
+    fb.op('Mov', dst=ewar, src=b.call('logic.state.State.areAtWar', st, fac, e))
+    fb.op('JTrue', cond=ewar, offset='ef_wchk')
+    # Peaceful neighbor: allow only when 0 active hot wars, war is legally declarable now (`checkDeclareWar == Success`,
+    # excluding allies, active PeaceGracePeriod truces, tribute liege, unaffordable Influence, units in enemy territory),
+    # bought ForcePeace is not held, not a co-op ally / concealed pivot, front_budget allows, and dmz sees >= 1 border village.
+    fb.op('JNotEq', a=hot_cnt, b=zi, offset='ef_nx')
+    fb.op('JNull', reg=dm, offset='ef_nx')
+    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, e)
+    fb.op('JNull', reg=ck, offset='ef_nx')
+    fb.op('EnumIndex', dst=cki, value=ck)
+    fb.op('JNotEq', a=cki, b=succ_i, offset='ef_nx')
+    _bought_hold(fb, b, cx, pbk_m, fac, e, 'ef_nx')
+    if 'coop_ally' in helpers:
+        ecoop = fb.reg(b_t)
+        fb.op('Call2', dst=ecoop, fun=helpers['coop_ally'], arg0=fac, arg1=e)
+        fb.op('JTrue', cond=ecoop, offset='ef_nx')
+    if 'pivot_state' in helpers:
+        epiv = fb.reg(i32)
+        fb.op('Call2', dst=epiv, fun=helpers['pivot_state'], arg0=fac, arg1=e)
+        fb.op('JEq', a=epiv, b=b.const('i32', 1), offset='ef_nx')
+    if 'front_budget' in helpers:
+        efb = fb.reg(i32)
+        fb.op('Call3', dst=efb, fun=helpers['front_budget'], arg0=fac, arg1=e, arg2=zi)
+        fb.op('JSLte', a=efb, b=zi, offset='ef_nx')
+    dn_raw = b.call('haxe.ds.ObjectMap.get', dmzn_m, fb.dyn(e))
+    fb.op('JNull', reg=dn_raw, offset='ef_nx')
+    fb.op('SafeCast', dst=dmzn_n, src=dn_raw)
+    fb.op('JSLt', a=dmzn_n, b=b.const('i32', 1), offset='ef_nx')
+    fb.op('JAlways', offset='ef_1v1')
+    fb.label('ef_wchk')
     # Clean 1v1 gate: if already in 1 hot war, only that rival may be targeted; during hot_cnt == 2 grace, only incumbent
     fb.op('JSLte', a=hot_cnt, b=zi, offset='ef_1v1')
     fb.op('JEq', a=hot_cnt, b=b.const('i32', 2), offset='ef_2h')
@@ -444,15 +478,20 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
         fb.op('JTrue', cond=rp_hit, offset='ef_nx')
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=e)
     fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset='ef_nx')
-    # FoW-safe strength gate (with 0.85 hysteresis for incumbent)
+    # FoW-safe strength gate: at war uses `p_ratio` (with 0.85 hysteresis for incumbent); at peace requires
+    # `BULLY_PEACE_RATIO` (1.05) power advantage so we never declare suicidal early wars against stronger neighbors.
     fb.op('Bool', dst=is_inc, value=False)
     fb.op('JNotEq', a=e, b=inc, offset='ef_ninc')
     fb.op('Bool', dst=is_inc, value=True)
     fb.label('ef_ninc')
     fb.op('Call2', dst=ep, fun=fpow, arg0=e, arg1=fac)
+    fb.op('JFalse', cond=ewar, offset='ef_pstr')
     fb.op('Mul', dst=req, a=ep, b=p_ratio)
     fb.op('JFalse', cond=is_inc, offset='ef_str')
     fb.op('Mul', dst=req, a=req, b=_ratio(fb, b, BULLY_HYST))
+    fb.op('JAlways', offset='ef_str')
+    fb.label('ef_pstr')
+    fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, BULLY_PEACE_RATIO))
     fb.label('ef_str')
     fb.op('JSLt', a=mp, b=req, offset='ef_nx')
     # DMZ border count for (fac, e)
@@ -516,7 +555,6 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     b.call('haxe.ds.ObjectMap.remove', blts_m, fb.dyn(fac))
     # Rank: (1) already at war, (2) shortest min_d, (3) lowest visible ep
     fb.label('ef_rank')
-    fb.op('Mov', dst=ewar, src=b.call('logic.state.State.areAtWar', st, fac, e))
     fb.op('JNull', reg=best_e, offset='ef_take')
     fb.op('JFalse', cond=ewar, offset='ef_r_nw')
     fb.op('JFalse', cond=best_war, offset='ef_take')

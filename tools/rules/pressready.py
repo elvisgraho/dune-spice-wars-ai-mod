@@ -9,13 +9,13 @@ from rules.stratframe import emit_is_vtarget
 from rules.vheg import vic_emerg_tier
 from rules.warready import emit_war_released
 
-STRAT_HEG_PRX1 = 0.85     # strat bkp prx cap in Hegemony Emergency Tier 1 (down from BK_PRESS 1.2)
-STRAT_HEG_PRX2 = 0.65     # ... Tier 2 (Desperate)
-STRAT_HEG_FAR1 = 0.60     # strat bkp RAID_OWNED_FAR in Hegemony Emergency Tier 1 (down from 0.75)
+STRAT_HEG_PRX1 = 0.85     # strat bkp prx cap in Hegemony Emergency Tier 1 / disrupt (down from BK_PRESS 1.2)
+STRAT_HEG_PRX2 = 0.50     # ... Tier 2 (Desperate): lets undefended border villages press even with leader blob 600-800u away
+STRAT_HEG_FAR1 = 0.60     # strat bkp RAID_OWNED_FAR in Hegemony Emergency Tier 1 / disrupt (down from 0.75)
 STRAT_HEG_FAR2 = 0.45     # ... Tier 2 (Desperate)
-RAID_HEG_FC1 = 0.85       # raidlaunch Liberate (rlead && vlib) gate in Hegemony Emergency Tier 1 (down from 1.2)
+RAID_HEG_FC1 = 0.85       # raidlaunch Liberate (rlead && vlib) local gate in Hegemony Emergency Tier 1 / disrupt (down from 1.2)
 RAID_HEG_FC2 = 0.65       # ... Tier 2 (Desperate)
-RAID_HEG_FAR1 = 0.55      # raidlaunch Liberate RAID_OWNED_FAR in Hegemony Emergency Tier 1 (down from 0.75)
+RAID_HEG_FAR1 = 0.55      # raidlaunch Liberate 900u far & final forecast gate in Tier 1 / disrupt (down from 0.75 / 1.2)
 RAID_HEG_FAR2 = 0.40      # ... Tier 2 (Desperate)
 
 
@@ -171,6 +171,34 @@ def _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=None):
     fb.op('Bool', dst=sdok, value=True)
     fb.label(u + 'sdn')
 
+    # One-way strike waiver on the #1 leader's own village (`sdo == _bk_target(cho)`): level-1 `disrupt`,
+    # level-2 `mode: press` (`PRESS_CUT`), or `gofoot` (`PM_POST <= 0`). Evaluated before arrival reserve so
+    # one-way `disrupt` strikes use `SUP_RESERVE` (~10s) instead of `RAID_ARRIVE` (50 / 30s) and skip return leg.
+    ow_waive = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ow_waive, value=False)
+    sdo = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNull', reg=sdo, offset=u + 'owno')
+    fb.op('JNull', reg=cho, offset=u + 'owno')
+    owl = _bk_target(fb, b, cx, cho, u + 'owno')
+    fb.op('JNotEq', a=sdo, b=owl, offset=u + 'owno')
+    owv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(cho))
+    fb.op('JNull', reg=owv, offset=u + 'owno')
+    owi = fb.reg(i32)
+    fb.op('SafeCast', dst=owi, src=owv)
+    fb.op('JSLte', a=owi, b=b.const('i32', 1), offset=u + 'owset')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(cho)), offset=u + 'owset')
+    ow_pm = fb.reg(f64)
+    ow_t = _age(fb, b, cx, _global_map(fb, b, cx, bks.P_POST_T), cho, tnow, u + 'owno')
+    fb.op('JSGt', a=ow_t, b=b.const('f64', BK_LIVE_T), offset=u + 'owno')
+    ow_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PM_POST), fb.dyn(cho))
+    fb.op('JNull', reg=ow_pv, offset=u + 'owno')
+    fb.op('SafeCast', dst=ow_pm, src=ow_pv)
+    fb.op('JSGt', a=ow_pm, b=b.const('f64', 0), offset=u + 'owno')
+    fb.label(u + 'owset')
+    fb.op('Bool', dst=ow_waive, value=True)
+    fb.op('Mov', dst=arr_need, src=_ratio(fb, b, SUP_RESERVE))
+    fb.label(u + 'owno')
+
     # 2. Arrival fight reserve (outbound priced at SUP_U = 0.35/u)
     q, arrive = fb.reg(f64), fb.reg(f64)
     fb.op('Mul', dst=q, a=dto, b=_ratio(fb, b, SUP_U))
@@ -185,32 +213,12 @@ def _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=None):
     fb.op('Mov', dst=arrive, src=ms)
     fb.label(u + 'sdnr')
 
-    # Level-1 disrupt strike on the leader's own village keeps its one-way waiver (world.py:785-803); extend to
-    # level-2 `mode: press` (`PRESS_CUT`, where base kill cannot finish in time and `_camp_holds` already excluded
-    # base-held armies) and `gofoot` members (`PM_POST <= 0`, zero reachable power to the leader's base).
-    sdo = b.call('ent.Entity.get_owner', ve)
-    fb.op('JNull', reg=sdo, offset=u + 'owno')
-    fb.op('JNull', reg=cho, offset=u + 'owno')
-    owl = _bk_target(fb, b, cx, cho, u + 'owno')
-    fb.op('JNotEq', a=sdo, b=owl, offset=u + 'owno')
-    owv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(cho))
-    fb.op('JNull', reg=owv, offset=u + 'owno')
-    owi = fb.reg(i32)
-    fb.op('SafeCast', dst=owi, src=owv)
-    fb.op('JSLte', a=owi, b=b.const('i32', 1), offset=u + 'owok')
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(cho)), offset=u + 'owok')
-    ow_pm = fb.reg(f64)
-    ow_t = _age(fb, b, cx, _global_map(fb, b, cx, bks.P_POST_T), cho, tnow, u + 'owno')
-    fb.op('JSGt', a=ow_t, b=b.const('f64', BK_LIVE_T), offset=u + 'owno')
-    ow_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PM_POST), fb.dyn(cho))
-    fb.op('JNull', reg=ow_pv, offset=u + 'owno')
-    fb.op('SafeCast', dst=ow_pm, src=ow_pv)
-    fb.op('JSGt', a=ow_pm, b=b.const('f64', 0), offset=u + 'owno')
-    fb.label(u + 'owok')
+    # One-way waiver skips Step 3 (return leg)
+    fb.op('JFalse', cond=ow_waive, offset=u + 'ret')
     fb.op('Mov', dst=rsw, src=b.const('i32', 0))
     fb.op('Bool', dst=ok, value=True)
     fb.op('JAlways', offset=u + 'end')
-    fb.label(u + 'owno')
+    fb.label(u + 'ret')
 
     # 3. Return trip to safe ground
     ret_u, ret_res, need = fb.reg(f64), fb.reg(f64), fb.reg(f64)
@@ -231,7 +239,7 @@ def _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=None):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rswhy'), fb.dyn(y), fb.dyn(rsw))
 
 
-def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None, long_occ=None):
+def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None, long_occ=None, mfree=None):
     """Jump to `skip` unless army y is one a siege launch on village ve can take: not fighting, raidable (no order of
     another kind) and within the supply budget of the walk (neutral targets: aimod_raidsup; owned targets: `_owned_raidsup`
     with `long_occ` separating 2-day Pillage / pre-valuation short raids from 6-day Liberate; sd = our land's distance to
@@ -276,7 +284,14 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
     fb.label(u + 'nh')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset=skip)
     fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
-    fb.op('JFalse', cond=ok, offset=skip)
+    if mfree is not None:
+        fb.op('JTrue', cond=ok, offset=u + 'rdok')
+        fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset=skip)
+        fb.op('Call4', dst=ok, fun=mfree, arg0=y, arg1=cho, arg2=orders, arg3=ve)
+        fb.op('JFalse', cond=ok, offset=skip)
+        fb.label(u + 'rdok')
+    else:
+        fb.op('JFalse', cond=ok, offset=skip)
     tdy = fb.reg(cx.t('f64'))  # the walk's supply distance: deep desert at its real drain (rules/travel.py)
     fb.op('Call2', dst=tdy, fun=helpers['trip'], arg0=y, arg1=ve)
     # only the leg off our land drains (GENERAL.md; vsup.py prices the engine's check the same way): an army standing inside
@@ -305,10 +320,10 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
     fb.op('JFalse', cond=ok, offset=sup_skip or skip)
 
 
-def _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None):
+def _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None, mfree=None):
     """The press's test for a spare army (pick and keep): short-raid feasibility (`_launch_ready`, `long_occ=None`) so
     exposed enemy border villages reach `pressmode` and `oppcost` before valuation."""
-    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip, hold_skip)
+    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip, hold_skip, mfree=mfree)
 
 
 def build_raid_why(cx, pw):
@@ -372,12 +387,128 @@ def build_raid_why(cx, pw):
     return fb.build()
 
 
+def _disrupt_tier_bump(fb, b, cx, fac, tgt, tier):
+    """When `tier <= 0`, bump `tier` to 1 if `fac` is in non-voluntary level-1 `disrupt` targeting `tgt` (`V_TGT`)."""
+    u = _uid('dtb')
+    fb.op('JSGt', a=tier, b=b.const('i32', 0), offset=u + 'd')
+    fb.op('JNull', reg=tgt, offset=u + 'd')
+    bkt = _bk_target(fb, b, cx, fac, u + 'd')
+    fb.op('JNotEq', a=tgt, b=bkt, offset=u + 'd')
+    bks.plan_voluntary(fb, b, cx, fac, u + 'nv')
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'nv')
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=lv, offset=u + 'd')
+    li = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JNotEq', a=li, b=b.const('i32', 1), offset=u + 'd')
+    fb.op('Mov', dst=tier, src=b.const('i32', 1))
+    fb.label(u + 'd')
+
+
+def _vs_has_pack(fb, b, cx, fac, t, yes):
+    """Jump to `yes` iff `fac` has a fresh (`0 <= age <= VS_FRESH`) positive `VS_GATH`, `VS_SENT`, or `VS_ARR` post."""
+    from rules.bkcamp.vstrike import VS_FRESH
+
+    u = _uid('vhp')
+    f0, f_fresh = b.const('f64', 0), b.const('f64', VS_FRESH)
+    val = fb.reg(cx.t('f64'))
+    for idx, kind in enumerate((bks.VS_GATH, bks.VS_SENT, bks.VS_ARR)):
+        nx = f'{u}n{idx}'
+        mv, _, mvt = (_global_map(fb, b, cx, n) for n in kind)
+        vv = b.call('haxe.ds.ObjectMap.get', mv, fb.dyn(fac))
+        fb.op('JNull', reg=vv, offset=nx)
+        fb.op('SafeCast', dst=val, src=vv)
+        fb.op('JSLte', a=val, b=f0, offset=nx)
+        age = _age(fb, b, cx, mvt, fac, t, nx)
+        fb.op('JSLt', a=age, b=f0, offset=nx)
+        fb.op('JSLte', a=age, b=f_fresh, offset=yes)
+        fb.label(nx)
+
+
+def emit_vs_yield_active(fb, b, cx, fac, t, vo, ve, skip, hold=None, why=None, own=None, their=None, gate=None):
+    """Yield to `vstrike` (`vs_yield`) only while `fac` actually has a fresh gathered/sent/arrived strike pack on `V`;
+    when `footx` is stalling with 0 packed armies, leave other reachable leader villages open to `strat` and `raid`."""
+    from rules.bkcamp.vstrike import vs_yield
+
+    u = _uid('vya')
+    _vs_has_pack(fb, b, cx, fac, t, u + 'go')
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'go')
+    vs_yield(fb, b, cx, fac, t, vo, ve, skip, hold=hold, why=why, own=own, their=their, gate=gate)
+    fb.label(u + 'd')
+
+
+def emit_disrupt_foot_ok(fb, b, cx, fac, t, vo, ve, ok_lbl):
+    """In `raidlaunch.py`'s `FOOT_CAND` skip: never block an enemy #1-leader village during non-voluntary level-1
+    `disrupt` when `fac` has no live `vstrike` pack (`VS_GATH`/`VS_SENT`/`VS_ARR`); neutral footholds stay untouched."""
+    u = _uid('dfo')
+    fb.op('JNull', reg=vo, offset=u + 'd')
+    bkt = _bk_target(fb, b, cx, fac, u + 'd')
+    fb.op('JNotEq', a=vo, b=bkt, offset=u + 'd')
+    bks.plan_voluntary(fb, b, cx, fac, u + 'nv')
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'nv')
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=lv, offset=u + 'd')
+    li = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JNotEq', a=li, b=b.const('i32', 1), offset=u + 'd')
+    _vs_has_pack(fb, b, cx, fac, t, u + 'd')
+    fb.op('JAlways', offset=ok_lbl)
+    fb.label(u + 'd')
+
+
+def emit_disrupt_lib_cands(fb, b, cx, helpers, fac, cands, vn):
+    """During non-voluntary level-1 `disrupt`, append tick-cached `liblist(fac)` villages owned by `V_TGT` not already
+    in `cands`, and refresh `vn = cands.length` (entries past `pillage_n` stay Liberate-only with no Pillage fallback)."""
+    u = _uid('dlc')
+    bkt = _bk_target(fb, b, cx, fac, u + 'd')
+    bks.plan_voluntary(fb, b, cx, fac, u + 'nv')
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'nv')
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=lv, offset=u + 'd')
+    li = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JNotEq', a=li, b=b.const('i32', 1), offset=u + 'd')
+    listed = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Call1', dst=listed, fun=helpers['liblist'], arg0=fac)
+    fb.op('JNull', reg=listed, offset=u + 'd')
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=i, b=b.field(listed, 'length'), offset=u + 'x')
+    v = b.call('hl.types.ArrayObj.getDyn', listed, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=v, offset=u + 'l')
+    ve_ = b.as_a(v, 'ent.Entity', u + 'l')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve_), b=bkt, offset=u + 'l')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', cands, v), offset=u + 'l')
+    b.call('hl.types.ArrayObj.push', cands, v)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'x')
+    fb.op('Mov', dst=vn, src=b.field(cands, 'length'))
+    fb.label(u + 'd')
+
+
+def emit_raid_press_reach(fb, b, cx, fac, ve, pref, rlead, rr):
+    """Apply `_press_reach` in `raidlaunch.py` for both explicitly pressed targets (`pref`) and leader targets (`rlead`)."""
+    u = _uid('rpr')
+    fb.op('JTrue', cond=pref, offset=u + 'go')
+    fb.op('JFalse', cond=rlead, offset=u + 'd')
+    fb.label(u + 'go')
+    _press_reach(fb, b, cx, fac, ve, rr)
+    fb.label(u + 'd')
+
+
 def emit_strat_emerg_caps(fb, b, cx, st, fac, vo, prx_cap, rfar, *, helpers=None):
-    """Lower `strat.py` `bkp` `prx_cap` (`BK_PRESS` -> 0.85 / 0.65) and `rfar` (`RAID_OWNED_FAR` -> 0.60 / 0.45)
-    when leader `vo` is in Victory Emergency Tier 1 / Tier 2."""
+    """Lower `strat.py` `bkp` `prx_cap` (`BK_PRESS` -> 0.85 / 0.50) and `rfar` (`RAID_OWNED_FAR` -> 0.60 / 0.45)
+    when leader `vo` is in Victory Emergency Tier 1 / Tier 2 (or non-voluntary level-1 `disrupt`)."""
     u = _uid('she')
     tier = fb.reg(cx.t('i32'))
     vic_emerg_tier(fb, cx, helpers, st, fac, vo, tier)
+    _disrupt_tier_bump(fb, b, cx, fac, vo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'd')
     fb.op('Mov', dst=prx_cap, src=_ratio(fb, b, STRAT_HEG_PRX1))
     fb.op('Mov', dst=rfar, src=_ratio(fb, b, STRAT_HEG_FAR1))
@@ -390,7 +521,7 @@ def emit_strat_emerg_caps(fb, b, cx, st, fac, vo, prx_cap, rfar, *, helpers=None
 def emit_raid_heg_gates(fb, b, cx, st, fac, vo, rlead, vlib, rec, gate, lgate, fq, *, helpers=None):
     """Set `raidlaunch.py` per-candidate local bar `lgate` (`gate` -> min(gate, 0.85/0.65)) and far bar `fq`
     (`RAID_FAR` neutral / `RAID_OWNED_FAR` owned -> 0.55/0.40) for leader Liberate (`rlead && vlib && !rec`) in
-    Victory Emergency Tier 1 / Tier 2."""
+    Victory Emergency Tier 1 / Tier 2 (or non-voluntary level-1 `disrupt`)."""
     u = _uid('rhg')
     fb.op('Mov', dst=lgate, src=gate)
     fb.op('Mov', dst=fq, src=_ratio(fb, b, RAID_FAR))
@@ -401,6 +532,7 @@ def emit_raid_heg_gates(fb, b, cx, st, fac, vo, rlead, vlib, rec, gate, lgate, f
     fb.op('JTrue', cond=rec, offset=u + 'd')
     tier = fb.reg(cx.t('i32'))
     vic_emerg_tier(fb, cx, helpers, st, fac, vo, tier)
+    _disrupt_tier_bump(fb, b, cx, fac, vo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'd')
     gb = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gb, src=_ratio(fb, b, RAID_HEG_FC1))
@@ -415,13 +547,14 @@ def emit_raid_heg_gates(fb, b, cx, st, fac, vo, rlead, vlib, rec, gate, lgate, f
 
 
 def emit_raid_heg_rank(fb, b, cx, helpers, st, fac, vo, v, rlead, vlib, eff):
-    """During Victory Emergency, weight leader Liberate candidates (`rlead && vlib`) by `vheg` (`2x HEG_PREF`)
-    so Special Regions and Crafts Workshops outrank plain villages."""
+    """During Victory Emergency (or level-1 `disrupt`), weight leader Liberate candidates (`rlead && vlib`) by `vheg`
+    (`2x HEG_PREF`) so Special Regions and Crafts Workshops outrank plain villages."""
     u = _uid('rhr')
     fb.op('JFalse', cond=rlead, offset=u + 'd')
     fb.op('JFalse', cond=vlib, offset=u + 'd')
     tier = fb.reg(cx.t('i32'))
     vic_emerg_tier(fb, cx, helpers, st, fac, vo, tier)
+    _disrupt_tier_bump(fb, b, cx, fac, vo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'd')
     hw = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=hw, fun=helpers['vheg'], arg0=v)
@@ -433,8 +566,9 @@ def emit_raid_heg_rank(fb, b, cx, helpers, st, fac, vo, v, rlead, vlib, eff):
 
 
 def emit_raid_fc_gate(fb, b, cx, st, fac, best, best_lib, rfc, base_bar, ok_lbl, *, helpers=None):
-    """Final forecast gate in `raidlaunch.py`: jump to `ok_lbl` when `rfc >= fbar`, relaxing `base_bar` (1.2)
-    to `0.85` (Tier 1) / `0.65` (Tier 2) for Liberate (`best_lib`) against a Victory Emergency leader."""
+    """Final forecast gate in `raidlaunch.py`: jump to `ok_lbl` when `rfc >= fbar`, aligning `base_bar` (1.2)
+    with `fq` (`0.55` Tier 1 / `disrupt`, `0.40` Tier 2) for Liberate (`best_lib`) against a Victory Emergency leader
+    (`rfc` uses `RAID_FC_T_OWN` = 150s / 900u, while `lgate` and `sq_ok` already guard local defenders and militia)."""
     u = _uid('rfc')
     fbar = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=fbar, src=_ratio(fb, b, base_bar))
@@ -443,9 +577,10 @@ def emit_raid_fc_gate(fb, b, cx, st, fac, best, best_lib, rfc, base_bar, ok_lbl,
     fb.op('JNull', reg=bo, offset=u + 'c')
     tier = fb.reg(cx.t('i32'))
     vic_emerg_tier(fb, cx, helpers, st, fac, bo, tier)
+    _disrupt_tier_bump(fb, b, cx, fac, bo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'c')
-    fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FC1))
+    fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FAR1))
     fb.op('JSLt', a=tier, b=b.const('i32', 2), offset=u + 'c')
-    fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FC2))
+    fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FAR2))
     fb.label(u + 'c')
     fb.op('JSGte', a=rfc, b=fbar, offset=ok_lbl)

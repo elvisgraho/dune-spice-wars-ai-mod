@@ -402,7 +402,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JAlways', offset='bq')
     fb.label('bq_blt')
     fb.op('JNotEq', a=e, b=bltg, offset='bq')
-    fb.op('Mov', dst=q, src=_ratio(fb, b, 0.95))
+    fb.op('Mov', dst=q, src=_ratio(fb, b, DMZ_B))
     fb.label('bq')
     if 'coop_ally' in helpers:
         dcoop = fb.reg(cx.t('bool'))
@@ -418,9 +418,12 @@ def build_dmz(cx, helpers, fpow, defend, stance):
         dfc = fb.reg(cx.t('i32'))
         fb.op('Call3', dst=dfc, fun=helpers['front_budget'], arg0=fac, arg1=e, arg2=b.const('i32', 0))
         fb.op('JSLte', a=dfc, b=b.const('i32', 0), offset='f')
-    # Defer proposal until after scanning all factions: rank enclaves ahead of plain border villages, tie-break by weaker rival.
+    # Defer proposal until after scanning all factions: rank enclaves (100) > earlybully target (+50) > plain border villages, tie-break by weaker rival.
     fb.op('Mul', dst=sc, a=enc, b=b.const('i32', 100))
     fb.op('Add', dst=sc, a=sc, b=n)
+    fb.op('JNotEq', a=e, b=bltg, offset='dmz_nb')
+    fb.op('Add', dst=sc, a=sc, b=b.const('i32', 50))
+    fb.label('dmz_nb')
     fb.op('JNull', reg=best_e, offset='dmz_pick')
     fb.op('JSGt', a=sc, b=best_sc, offset='dmz_pick')
     fb.op('JSLt', a=sc, b=best_sc, offset='f')

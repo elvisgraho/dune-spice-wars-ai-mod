@@ -14,8 +14,11 @@ from rules.armyclaims import _bk_target, _bk_target2, _claimed
 from rules.earlybully import emit_bully_raid_fc, emit_bully_raid_gate, emit_bully_raid_rank, emit_bully_raid_skip
 from rules.strat import _has_action, _press_why
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
-from rules.pressready import _press_reach, _np_released, emit_raid_fc_gate, emit_raid_heg_gates, emit_raid_heg_rank
-from rules.bkcamp.vstrike import vs_released, vs_yield
+from rules.pressready import (
+    _press_reach, _np_released, emit_disrupt_foot_ok, emit_disrupt_lib_cands,
+    emit_raid_fc_gate, emit_raid_heg_gates, emit_raid_heg_rank, emit_raid_press_reach, emit_vs_yield_active,
+)
+from rules.bkcamp.vstrike import vs_released
 from rules.hegsrc import HS_RAID_W, leader_near
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
@@ -266,6 +269,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Null', dst=nodyn)
     b.call('haxe.ds.ObjectMap.set', scan, fb.dyn(fac), nodyn)
     pillage_n, vn = raid_candidates(fb, b, cx, helpers, fac, pchain_fast, cands, pvd, pm_act)
+    emit_disrupt_lib_cands(fb, b, cx, helpers, fac, cands, vn)
     fb.op('Mov', dst=scan_log.listed, src=vn)
     # vanilla's next Annex choices (as tryAnnexation -> tryAction picks them): never raided
     annex_s = fb.string('Annex')
@@ -442,7 +446,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JNull', reg=pvd, offset='vs_y')
     fb.op('JEq', a=fb.dyn(ve), b=pvd, offset='vs_n')
     fb.label('vs_y')
-    vs_yield(fb, b, cx, fac, b.field(state, 'time'), vo, ve, 'v')
+    emit_vs_yield_active(fb, b, cx, fac, b.field(state, 'time'), vo, ve, 'v')
     fb.label('vs_n')
     sg = b.field(v, 'siege')
     fb.op('JNull', reg=sg, offset='v')
@@ -596,6 +600,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGte', a=q, b=b.const('f64', FOOT_HOLD), offset='fhok')
     vs_released(fb, b, cx, t, vo, ve, 'fhok')  # the strike village with no pack launched on it for a siege plus the walk: the raid (a Liberate) may take it
+    emit_disrupt_foot_ok(fb, b, cx, fac, t, vo, ve, 'fhok')
     _throttle(fb, b, cx, 'rfoot', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('foot')), ('tgt', ve)])
@@ -789,9 +794,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Add', dst=lim, a=sd, b=home_m)
     fb.op('Mov', dst=rr, src=raid_r)
     emit_raid_reach(fb, b, cx, vo, ve, aald, rlead, ew, rr)
-    fb.op('JFalse', cond=pref, offset='rrd')
-    _press_reach(fb, b, cx, fac, ve, rr)
-    fb.label('rrd')
+    emit_raid_press_reach(fb, b, cx, fac, ve, pref, rlead, rr)
     # leader forecast capture uses leader-village reach (spares only; never starves base push)
     fb.op('JFalse', cond=fcap, offset='rrf')
     _press_reach(fb, b, cx, fac, ve, rr, fc=True)

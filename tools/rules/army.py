@@ -19,7 +19,7 @@ which can be a permanent unit, or nothing at all when only unbuyable kinds carry
   MP_LOG_T s when the gate would have blocked."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.isai import emit_midgame_grace
-from rules.vgate import gate_site
+from rules.vgate import gate_site, vanilla_gate
 from rules.efc import econ_row
 from rules.doctrine_util import emit_fc_unit_blocked, require_cp_only
 from rules.microflee import skip_withdrawing
@@ -354,7 +354,99 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t, idle):
     fb.end_try(ug)
 
 
-def _hero_step(fb, b, cx, helpers):
+def _build_buy_hero_variety(cx):
+    """Wrapper for `logic.ai.AIUnits.buyHero`: on first Hero choice (`stateData.choosenHero == null`) for a modded
+    faction with >= 2 legally buyable Hero units, pick uniformly (50-50 for 2 heroes) via `$Math.random`, verify with
+    `Structure.checkRecruit(..., canChooseHero=true)`, and call `Faction.chooseHero(chosen)`. Rebuilds, vanilla
+    factions, single-hero lists, and any unexpected error fall through to vanilla `AIUnits.buyHero`."""
+    bh = cx.fn('logic.ai.AIUnits.buyHero')
+    bht = cx.code.types[bh.type.value].definition
+    cr = cx.fn('ent.Structure.checkRecruit')
+    crt = cx.code.types[cr.type.value].definition
+    er_names = [c.name.resolve(cx.code) for c in cx.code.types[crt.ret.value].definition.constructs]
+    succ_i = er_names.index('Success')
+    fb = FB(cx, [a.value for a in bht.args], bht.ret.value, fun_type=bh.type.value)
+    b = B(fb)
+    res = fb.reg(bht.ret.value)
+    fb.op('Null', dst=res)
+    use_orig = b.var_bool(True)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    fac = b.as_a(b.call('logic.ai.AIModule.get_aiOwner', b.cast(fb.dyn(0), 'logic.ai.AIModule')), 'ent.Faction', 'done')
+    vanilla_gate(fb, b, fac, 'done')
+    sd = b.field(fac, 'stateData')
+    fb.op('JNull', reg=sd, offset='done')
+    fb.op('JNotNull', reg=fb.get(sd, 'choosenHero'), offset='done')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset='done')
+    uids = b.call('$HUnit.getFactionUnitsId', fac)
+    fb.op('JNull', reg=uids, offset='done')
+    data = fb.reg(cx.t('$Data'))
+    fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
+    by_id = b.field(b.field(data, 'unit'), 'byId')
+    heroes = _new_array(fb, b, cx)
+    zi = b.const('i32', 0)
+    i, fl = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head('hl')
+    fb.op('JSGte', a=i, b=b.field(uids, 'length'), offset='hd')
+    u = b.as_a(b.call('hl.types.ArrayObj.getDyn', uids, i), 'String', 'hnx')
+    fb.op('JFalse', cond=b.call('ent.Faction.isUnitBuyable', fac, u), offset='hnx')
+    row = b.call('haxe.ds.StringMap.get', by_id, u)
+    fb.op('JNull', reg=row, offset='hnx')
+    fb.op('SafeCast', dst=fl, src=fb.get(row, 'flags'))
+    fb.op('And', dst=fl, a=fl, b=b.const('i32', 1 << 16))
+    fb.op('JEq', a=fl, b=zi, offset='hnx')
+    b.call('hl.types.ArrayObj.push', heroes, fb.dyn(u))
+    fb.label('hnx')
+    fb.op('Incr', dst=i)
+    fb.op('JAlways', offset='hl')
+    fb.label('hd')
+    hlen = b.field(heroes, 'length')
+    fb.op('JSLt', a=hlen, b=b.const('i32', 2), offset='done')
+    draw, hf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call0', dst=draw, fun=cx.fn('$Math.random').findex.value)
+    fb.op('ToSFloat', dst=hf, src=hlen)
+    fb.op('Mul', dst=draw, a=draw, b=hf)
+    idx = b.to_int(draw)
+    fb.op('JSGte', a=idx, b=zi, offset='i_lo')
+    fb.op('Mov', dst=idx, src=zi)
+    fb.label('i_lo')
+    fb.op('JSLt', a=idx, b=hlen, offset='i_hi')
+    fb.op('Sub', dst=idx, a=hlen, b=b.const('i32', 1))
+    fb.label('i_hi')
+    chosen = b.as_a(b.call('hl.types.ArrayObj.getDyn', heroes, idx), 'String', 'done')
+    # Exact vanilla `checkRecruit(chosen, null, null, null, false, false, false, null, null, true)`
+    cr_args = [mb, chosen]
+    b_false, b_true = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=b_false, value=False)
+    fb.op('Bool', dst=b_true, value=True)
+    for ai, arg_t in enumerate(crt.args[2:], start=2):
+        r_a = fb.reg(arg_t.value)
+        if ai in (5, 6, 7):
+            fb.op('ToDyn', dst=r_a, src=b_false)
+        elif ai == 10:
+            fb.op('ToDyn', dst=r_a, src=b_true)
+        else:
+            fb.op('Null', dst=r_a)
+        cr_args.append(r_a)
+    fb.op('CallN', dst=res, fun=cr.findex.value, args=cr_args)
+    fb.op('Bool', dst=use_orig, value=False)
+    ri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ri, value=res)
+    fb.op('JNotEq', a=ri, b=b.const('i32', succ_i), offset='done')
+    fb.op('Mov', dst=res, src=b.call('ent.Faction.chooseHero', fac, chosen))
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('JTrue', cond=use_orig, offset='orig')
+    fb.op('Ret', ret=res)
+    fb.label('orig')
+    fb.op('Call1', dst=res, fun=bh.findex.value, arg0=0)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _hero_step(fb, b, cx, helpers, buy_hero_fn):
     """hero (user: the hero is a strong unit: pick it when available, rebuild it when possible): in the cp-overflow
     wrapper (reg 0 = ResourceManager), every HERO_T s per faction: no hero chosen yet and isAllowedToChooseHero, or the
     hero dead (isHeroAlive false) and recruited before (stateData.heroRecruited > 0) -> AIUnits.buyHero() (its own
@@ -392,7 +484,8 @@ def _hero_step(fb, b, cx, helpers):
     fb.label('h_go')
     units = b.field(ctrl, 'aiUnits')
     fb.op('JNull', reg=units, offset='h_end')
-    r = b.call('logic.ai.AIUnits.buyHero', units)
+    r = fb.reg(cx.code.types[cx.fn('logic.ai.AIUnits.buyHero').type.value].definition.ret.value)
+    fb.op('Call1', dst=r, fun=buy_hero_fn, arg0=units)
     ri = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=r)
     fb.op('JEq', a=ri, b=b.const('i32', 1), offset='h_log')  # Success
@@ -408,12 +501,18 @@ def _hero_step(fb, b, cx, helpers):
 def build_cp_overflow(cx, helpers, new_ids, idle):
     """cp-overflow wrapper (see module doc): (ResourceManager) -> void, then vanilla checkCommandPoint."""
     ccp = cx.fn('logic.ai.ResourceManager.checkCommandPoint')
+    bh_id = cx.fn('logic.ai.AIUnits.buyHero').findex.value
+    bh_w = _build_buy_hero_variety(cx)
+    new_ids.add(bh_w)
+    for op in ccp.ops:
+        if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == bh_id:
+            op.df['fun'].value = bh_w
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkCommandPoint')
     up_t = cx.code.types[cx.fn('ent.Entity.getUpkeep').type.value].definition.args[2].value
     fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
-    _hero_step(fb, b, cx, helpers)
+    _hero_step(fb, b, cx, helpers, bh_w)
     guard = fb.try_()
     fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
     fb.op('JNull', reg=fac, offset='orig')
