@@ -210,11 +210,11 @@ PLANS = {
         (Offer(K_VERN_SEQ, GROW, 0, 56), KNOWLEDGE, Offer(K_VERN_NEURAL, GROW, 1, 50),
          SILOS, AGENCY, LOGISTICS, BRANCH),
         (
+            Offer(K_VERN_EXCH, 45.5, 1, 50),
             Offer(K_VERN_WBAT, 44.5, 1, 48, when=below('fc_net', 15)),
             Offer(K_VERN_HOLISTIC, 44.5, 1, 46, when=structures(4)),
             Offer(K_VERN_SPICE, 45.0, 1, 50, when=structures(5)),
-            Offer(K_VERN_AUTODEF, 44.0, 0, 44, when=structures(6)),
-            Offer(K_VERN_EXCH, 43.5, 2, 42),
+            Offer(K_VERN_AUTODEF, 44.5, 0, 48, when=structures(5)),
             Offer(K_VERN_WBAT, 43.0, 2, 38),
         ),
     ),

@@ -405,7 +405,7 @@ W: mechanical ships + knights + musketeers; Sirens are anti-material air.
 
 ## Vernius
 
-#### Style Foundry (60)
+#### Style Foundry (35)
 Suboids early (cheap), meks lock in melee while railgun drones focus-fire, fight-engineers repair (W: rail-heavy;
 weak early, machines late).
 
@@ -419,8 +419,8 @@ weak early, machines late).
 | Spirit | 0 | 0 | 0 | 0 |
 | Folder Relay | 0 | 0 | 5 | 0 |
 
-#### Style Ghost wing (40)
-Camouflaged Spirits screen a rail line; the Folder Relay carries the assault.
+#### Style Ghost wing (25)
+Camouflaged Spirits screen a rail line; Resonance and Folder Relay carry the assault.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
@@ -431,3 +431,29 @@ Camouflaged Spirits screen a rail line; the Folder Relay carries the assault.
 | Fight-Engineer | 10 | 15 | 15 | 15 |
 | Spirit | 0 | 15 | 15 | 5 |
 | Folder Relay | 0 | 0 | 5 | 0 |
+
+#### Style Resonance Siege (20)
+Heavy Resonance Drones shred armor and clusters behind a Mek front line, Railgun focus-fire, and Fight-Engineers.
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Suboid Soldier | 50 | 5 | 5 | 10 |
+| Fighting Mek | 20 | 20 | 15 | 25 |
+| Railgun Drone | 0 | 25 | 25 | 15 |
+| Resonance Drone | 20 | 30 | 30 | 30 |
+| Fight-Engineer | 10 | 20 | 20 | 20 |
+| Spirit | 0 | 0 | 0 | 0 |
+| Folder Relay | 0 | 0 | 5 | 0 |
+
+#### Style Suboid Wave (20)
+Early Suboid Soldier swarm floods the board while Meks, Railgun Drones, and Fight-Engineers anchor late fights.
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Suboid Soldier | 75 | 35 | 25 | 40 |
+| Fighting Mek | 15 | 25 | 25 | 25 |
+| Railgun Drone | 0 | 20 | 25 | 15 |
+| Resonance Drone | 0 | 5 | 10 | 5 |
+| Fight-Engineer | 10 | 15 | 15 | 15 |
+| Spirit | 0 | 0 | 0 | 0 |
+| Folder Relay | 0 | 0 | 0 | 0 |

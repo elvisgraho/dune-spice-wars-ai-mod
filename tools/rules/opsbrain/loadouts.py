@@ -20,8 +20,9 @@ CF_SIEGE_ETA_S = 60.0  # s (2 days): under own_base_siege, only block defensive 
 OPS_VANILLA = ('CellSearch', 'InfiltrationCells', 'Assassination', 'MMaraudersRaid')  # + prefix CB_
 
 BASEDEF_BUY_OPS = (
-    'MCeaseFire', 'MCommunicationJamming', 'MEMPBomb', 'MSandCloak',
+    'MCeaseFire', 'MCommunicationJamming', 'MHiddenBackdoor', 'MEMPBomb', 'MSandCloak',
     'MPoisonReserves', 'MCombatDrugs', 'MToxicVapors', 'MInterdictionZone', 'MSleeperAgents',
+    'MAmbientConnection',
 )
 
 
@@ -101,7 +102,7 @@ def _build_defense_op(cx):
     b = B(fb)
     for mid in BASEDEF_BUY_OPS:
         fb.op('JEq', a=b.call('String.__compare', 0, fb.dyn(fb.string(mid))), b=b.const('i32', 0),
-              offset='mech' if mid == 'MEMPBomb' else 'yes')
+              offset='mech' if mid in ('MEMPBomb', 'MHiddenBackdoor') else 'yes')
     fb.op('Ret', ret=b.var_bool(False))
     fb.label('mech')
     fb.op('Ret', ret=1)
@@ -246,7 +247,7 @@ def ops_scores(fb, b, cx, res, fac):
     fb.op('JFalse', cond=siege, offset=bdsc)
     for rank, mid in enumerate(BASEDEF_BUY_OPS):
         skd = _uid('bdo')
-        if mid == 'MEMPBomb':
+        if mid in ('MEMPBomb', 'MHiddenBackdoor'):
             fb.op('JFalse', cond=bd_mech, offset=skd)
         fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(mid)), offset=skd)
         sc = OPS_W + 5.5 * OPS_W_STEP if mid == 'MCeaseFire' else OPS_W + 3.5 * OPS_W_STEP - rank * 0.1

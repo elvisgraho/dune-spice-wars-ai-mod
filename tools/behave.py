@@ -162,6 +162,7 @@ from rules.questhold import build_quest_hold, install_quest_claim
 from rules.poiharvest import build_poi_harvest
 from rules.taxprobe import build_tax_settle
 from rules.factions.harkonnen.oppress import build_oppress
+from rules.factions.vernius.patents import build_vernius_patents
 from rules.orders import (
     build_empty_resupply, build_noslot_resupply, build_order_keep,
     build_siege_keep, build_stop_stamps, build_take_keep,
@@ -493,6 +494,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_research_steer(cx, helpers, new_ids))  # rules/research.py: Siege Incentives while a leader must be killed
     report.update(build_deploybase(cx, helpers, new_ids))  # rules/deploybase.py: unblock DeployMainBase sres=3000 starvation & forward 2nd/3rd ImpBase deployment
     report.update(build_oppress(cx, helpers, new_ids))  # Harkonnen oppress when Manpower >= OPP_MP
+    report.update(build_vernius_patents(cx, helpers, new_ids))  # Vernius smart PatentDev & BlackoutDev (WaterSellersContacts banned from Blackout)
     report.update(build_term_probe(cx, helpers, new_ids))  # rules/orders.py (before order-keep, which redirects the closure's removeUnits): logs why an order dies at once (refused Shuttle step)
     report.update(build_term_cancel(cx, helpers, new_ids))  # rules/orders.py (before siege-keep): logs `tcan` (canBeAttacked / isUnderSiege / areAtPeace) at every siege cancel of the termination closure
     report.update(build_cfire(cx, helpers, new_ids))  # rules/cfire.py (after term-cancel): a siege on a Cease Fire target waits out a short block

@@ -12,7 +12,7 @@ AGENT_CATS = {
     'Fremen': ['IField', 'ISpaceGuild', 'IChoam', 'ICounterIntel'],
     'Corrino': ['IChoam', 'ISpaceGuild', 'IField', 'ICounterIntel'],
     'Ecaz': ['ISpaceGuild', 'IField', 'ICounterIntel'],
-    'Vernius': ['ISpaceGuild', 'IField', 'ICounterIntel'],
+    'Vernius': ['ILandsraad', 'IChoam', 'ISpaceGuild', 'IField', 'ICounterIntel'],
 }  # ICounterIntel last: every faction sat at level 0 there (match 00:25), Atreides needed 7 Cell Searches in 10 min
 
 
@@ -28,5 +28,6 @@ WANTS = {
     'Corrino': [('MSupplyDrop', None), ('MGearSabotage', None), ('MInterdictionZone', None), ('MEMPBomb', 'war'),
                 ('MScavengerTeam', None)],
     'Ecaz': [('MSupplyDrop', None), ('MScavengerTeam', None), ('MGearSabotage', None), ('MEMPBomb', 'war')],
-    'Vernius': [('MSupplyDrop', None), ('MScavengerTeam', None), ('MGearSabotage', None), ('MEMPBomb', 'war')],
+    'Vernius': [('MAmbientConnection', 'war'), ('MEmpiricalData', None), ('MHiddenBackdoor', 'war'),
+                ('MGearSabotage', 'war'), ('MEMPBomb', 'war')],
 }

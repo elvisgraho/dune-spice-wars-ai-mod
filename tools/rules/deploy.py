@@ -52,6 +52,7 @@ DEP_ART_HP = 0.55    # min lifeRatio to allow vanilla C_Drone auto-deploy (match
 DEP_ARRIVE_R2 = 20.25  # 4.5^2: matches deployunits._DRT_ARRIVE_R^2
 WHITMORE_SKILL_HP = 0.60  # max lifeRatio to allow E_Hero_1_Skill (burns a +100 Hegemony trophy every 4s)
 DRISQ_MIN_INTEL = 250.0   # min faction Intel stock to allow S_Hero_1_Skill (costs 100 Intel)
+CTAIR_SKILL_HP = 0.65     # max lifeRatio to allow V_Hero_2_Skill (Evasion: untargetable + execute, 3d CD)
 
 
 def _deploy_hold_jump(fb, b, cx, u, ue, fac, now, hp_min, deny_lbl):
@@ -245,7 +246,8 @@ def build_aa_gate(cx, helpers, air, new_ids):
     - VEliteInstall / V_Hero_1_Skill: refuse if unit is already deployed (kills vanilla's 10 s toggle-OFF bug),
       has lifeRatio < REP_GATE_HP (0.45), or has 0 friendly damaged/fighting Drones within 35u / 50u.
     - E_Hero_1_Skill (Whitmore trophy-burn): allow only when lifeRatio < WHITMORE_SKILL_HP (0.60).
-    - S_Hero_1_Skill (Drisq 100-Intel ability): allow only when faction Intel >= DRISQ_MIN_INTEL (250.0)."""
+    - S_Hero_1_Skill (Drisq 100-Intel ability): allow only when faction Intel >= DRISQ_MIN_INTEL (250.0).
+    - V_Hero_2_Skill (C'Tair Evasion): allow only when in combat and lifeRatio < CTAIR_SKILL_HP (0.65)."""
     orig = cx.fn('logic.faction.AbilityManager.canUseAbilityOn')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -260,7 +262,7 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('JFalse', cond=res, offset='end')
     fb.op('JNull', reg=1, offset='end')
     zi = b.const('i32', 0)
-    kind_i = fb.reg(cx.t('i32'))  # 1=FSpecialInstall, 2=VEliteInstall, 3=V_Hero_1_Skill, 4=CDroneInstall, 5=E_Hero_1_Skill, 6=S_Hero_1_Skill
+    kind_i = fb.reg(cx.t('i32'))  # 1=FSpecialInstall, 2=VEliteInstall, 3=V_Hero_1_Skill, 4=CDroneInstall, 5=E_Hero_1_Skill, 6=S_Hero_1_Skill, 7=V_Hero_2_Skill
     fb.op('Mov', dst=kind_i, src=zi)
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('FSpecialInstall'))), b=zi, offset='chk_ve')
     fb.op('Mov', dst=kind_i, src=b.const('i32', 1))
@@ -282,8 +284,12 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('Mov', dst=kind_i, src=b.const('i32', 5))
     fb.op('JAlways', offset='src_ok')
     fb.label('chk_sh_id')
-    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('S_Hero_1_Skill'))), b=zi, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('S_Hero_1_Skill'))), b=zi, offset='chk_vh2_id')
     fb.op('Mov', dst=kind_i, src=b.const('i32', 6))
+    fb.op('JAlways', offset='src_ok')
+    fb.label('chk_vh2_id')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('V_Hero_2_Skill'))), b=zi, offset='end')
+    fb.op('Mov', dst=kind_i, src=b.const('i32', 7))
     fb.label('src_ok')
     srcd = fb.get(2, 'src')
     fb.op('JNull', reg=srcd, offset='end')
@@ -303,9 +309,14 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ue), b=_ratio(fb, b, WHITMORE_SKILL_HP), offset='rep_deny')
     fb.op('JAlways', offset='end')
     fb.label('chk_sh')
-    fb.op('JNotEq', a=kind_i, b=b.const('i32', 6), offset='chk_dep')
+    fb.op('JNotEq', a=kind_i, b=b.const('i32', 6), offset='chk_vh2')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
           b=b.const('f64', DRISQ_MIN_INTEL), offset='rep_deny')
+    fb.op('JAlways', offset='end')
+    fb.label('chk_vh2')
+    fb.op('JNotEq', a=kind_i, b=b.const('i32', 7), offset='chk_dep')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', ue), offset='rep_deny')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ue), b=_ratio(fb, b, CTAIR_SKILL_HP), offset='rep_deny')
     fb.op('JAlways', offset='end')
     fb.label('chk_dep')
     now = b.field(_state(fb, b, cx), 'time')

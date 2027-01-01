@@ -48,8 +48,11 @@ from rules.building_policy import (
     emit_res_stock, emit_struct_count_gate,
 )
 from rules.econ_util import _nan_f
+from rules.factions.common import is_faction
 from rules.factions.harkonnen.economy import needs_manpower as hark_needs_manpower
-from rules.factions.vernius.economy import emit_bolig_district_bonus
+from rules.factions.vernius.economy import (
+    VERNIUS_FUSION_FC, emit_bolig_district_bonus, emit_vernius_main_bonus,
+)
 from rules.reserve import put_cost
 
 CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
@@ -253,8 +256,11 @@ def reach_days(fb, b, cx, fac, ks, dst):
         nfp = _uid('mrf')
         emit_is_kind(fb, b, ks, 'Main_FusionPlant', nfp)
         emit_dfuel_active(fb, b, cx, fac, miss_lbl=done)
-        fb.op('JSGte', a=emit_res_net(fb, b, fac, RES_FUEL), b=b.const('f64', MAINB_FUSION_FC), offset=done)
-        fb.op('JAlways', offset=econ_h)
+        fp_fc = emit_res_net(fb, b, fac, RES_FUEL)
+        fb.op('JSLt', a=fp_fc, b=b.const('f64', MAINB_FUSION_FC), offset=econ_h)
+        is_faction(fb, b, cx, fac, 'Vernius', done)
+        fb.op('JSLt', a=fp_fc, b=b.const('f64', VERNIUS_FUSION_FC), offset=econ_h)
+        fb.op('JAlways', offset=done)
         fb.label(nfp)
         nrc = _uid('mrc')
         emit_is_kind(fb, b, ks, 'Main_RecruitCenter', nrc)
@@ -1078,6 +1084,9 @@ def build_main_rank(cx, helpers, new_ids):
 
     # Political victory lane: boost Main_Embassy (Standing < 450) and Main_LandsraadQuarters
     _emit_gov_buildings_bonus(fb, b, cx, ks, gov_on, res)
+
+    # Vernius FuelCell & Knowledge signature Main Base buildings + extended Fusion Plant window
+    emit_vernius_main_bonus(fb, b, cx, 1, ks, res, MAINB_FUSION_FC, MAINB_FUSION_BONUS)
 
     # Universal pure-district progression/completion & Corrino Monument / Base #2 Military synergy
     _emit_district_bonus(fb, b, cx, s, up, ks, dom_reg, d_reg, n_ec, n_mi, n_st, tot, res, domains)

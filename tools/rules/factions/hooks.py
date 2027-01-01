@@ -26,6 +26,7 @@ from rules.factions.profiles import (
 from rules.factions.smugglers import annex as smugglers_annex
 from rules.factions.smugglers import operations as smugglers_ops
 from rules.factions.vernius import annex as vernius_annex
+from rules.factions.vernius import operations as vernius_ops
 
 # Shared trait/geothermal helpers re-exported so core annex modules need no direct `<house>` imports.
 has_fac_trait = corrino_annex._has_fac_trait
@@ -254,6 +255,23 @@ def _op_smugglers_stranded_extract(ctx, _miss):
     smugglers_ops.stranded_extract(ctx.ops, ctx.lst, ctx.state, ctx.pw, ctx.land, ctx.casted)
 
 
+def _op_vernius_base_assault(ctx):
+    vernius_ops.base_assault(ctx.ops, ctx.lst, ctx.state)
+
+
+def _op_vernius_base_defense(ctx, _miss):
+    vernius_ops.base_defense(ctx.ops, ctx.lst, ctx.state, ctx.casted)
+
+
+def _op_vernius_field_fight(ctx, miss):
+    vernius_ops.field_fight(ctx.ops, ctx.lst, ctx.state, ctx.z, ctx.oa, ctx.ea, ctx.ext,
+                            miss, ctx.cast_lbl, bk_live=ctx.bk_live, bk_zone=ctx.bk_zone)
+
+
+def _op_vernius_empirical_scan(ctx, _miss):
+    vernius_ops.empirical_scan(ctx.ops, ctx.lst, ctx.state, ctx.world, ctx.casted)
+
+
 # Ordered per-stage operation casting hooks: stage -> ((faction_kind_or_None, emitter), ...).
 # Hooks with a non-None `faction_kind` are gated via `ctx.is_kind(faction_kind, miss)` so known houses
 # run only their own triggers while unknown modded kinds pass through to held-op checks.
@@ -265,6 +283,7 @@ OP_CAST_HOOKS = {
         (None, _op_corrino_base_kill),
         (None, _op_harkonnen_base_assault),
         (None, _op_smugglers_bk_cf_jam),
+        (None, _op_vernius_base_assault),
     ),
     'siege_extract': (
         ('Smugglers', _op_smugglers_siege_extract),
@@ -274,6 +293,7 @@ OP_CAST_HOOKS = {
     ),
     'base_defense': (
         ('Harkonnen', _op_harkonnen_base_defense),
+        ('Vernius', _op_vernius_base_defense),
     ),
     'fight_escape': (
         ('Smugglers', _op_smugglers_fight_extract),
@@ -285,6 +305,7 @@ OP_CAST_HOOKS = {
     'fight_normal': (
         ('Fremen', _op_fremen_field_fight),
         ('Smugglers', _op_smugglers_field_fight),
+        ('Vernius', _op_vernius_field_fight),
     ),
     'siege_pre_block': (
         ('Smugglers', _op_smugglers_siege_jam),
@@ -298,6 +319,7 @@ OP_CAST_HOOKS = {
     'post_siege': (
         (None, _op_harkonnen_vapors),
         ('Smugglers', _op_smugglers_stranded_extract),
+        ('Vernius', _op_vernius_empirical_scan),
     ),
 }
 

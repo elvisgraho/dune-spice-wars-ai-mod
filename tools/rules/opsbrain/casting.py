@@ -34,6 +34,7 @@ OPS_ABILITY = {
     'MSmugglingOperation': 'ExtractionNetwork', 'MSandCloak': 'SandCloak', 'MAwakePeople': 'CrowdManipulation',
     'MDefenseSabotage': 'DefenseSabotage', 'MAdministrativeBurden': 'AdministrativeBurden', 'MToxicVapors': 'ToxicVapors',
     'MOrbitalStrike': 'OrbitalStrike', 'MInterdictionZone': 'InterdictionZone', 'MEMPBomb': 'EMPBomb',
+    'MAmbientConnection': 'AmbientConnection', 'MEmpiricalData': 'EmpiricalData', 'MHiddenBackdoor': 'HiddenBackdoor',
 }
 OPS_DUR = 90  # s: an operation's effect (3 days)
 OPS_DEF_B_LO = 0.45  # own-village Harkonnen defense floor (OPS_BOLD_K 1.5x lifts 0.45 > RETREAT 0.65)
@@ -399,6 +400,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
         fb.op('Add', dst=dst, a=dst, b=part)
 
     op_ctx.orders = orders
+    op_ctx.world = world
     op_ctx.local = local
     op_ctx.casted = casted
     op_ctx.is_kind = is_kind

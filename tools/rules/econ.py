@@ -16,6 +16,7 @@ from rules.building_policy import (
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
 from rules.authbuild import auth_kinds
 from rules.factions.harkonnen.economy import OFFICE, check_office_budget, score_office
+from rules.factions.vernius.economy import emit_vernius_fcf_bonus
 from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
@@ -725,6 +726,7 @@ def build_econ_score(cx, helpers, new_ids):
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
         if bid == 'FuelCellFactory':  # dfuel or SGB verified above: early/gross FC & free FC boost (rules/quirks.py)
             emit_fcf_bonus(fb, b, cx, 1, res, t, FC_LOW, FC_LOW_BONUS, FC_NEED, FC_BONUS)
+            emit_vernius_fcf_bonus(fb, b, cx, 1, res, FC_LOW, FC_LOW_BONUS, FC_NEED, FC_BONUS)
         if bid == 'DataCenter':  # early/mid Intel floor (DC_FLOOR_BONUS) + standard low-Intel boost (DC_BONUS)
             du_ = _uid('dcf')
             fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER)),
